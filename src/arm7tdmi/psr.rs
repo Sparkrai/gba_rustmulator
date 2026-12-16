@@ -5,7 +5,7 @@ use crate::arm7tdmi::EOperatingMode;
 
 bitfield! {
 	#[derive(Clone)]
-	pub struct PSR(u32);
+	pub struct PSR(pub u32);
 	impl Debug;
 	/// N - Sign Flag       (0=Not Signed, 1=Signed)
 	pub get_n, set_n: 31;

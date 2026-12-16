@@ -2,3 +2,6 @@
 linker = "clang"
 rustflags = ["-C", "link-arg=-fuse-ld=/nix/store/zbpw6jbb5nic0h2v8sdy7b2snksb029k-mold-unwrapped-wrapper-2.41.0/bin/mold"]
 
+[env]
+RUST_BACKTRACE = "full"
+RUST_LIB_BACKTRACE = "1"

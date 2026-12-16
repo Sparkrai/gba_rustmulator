@@ -1,26 +1,28 @@
 [package]
     name = "gba_rustmulator"
     version = "0.1.0"
-    edition = "2018"
+    edition = "2021"
 
     publish = false
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
 [dependencies]
-    bitfield = "0.13"
-    imgui = "0.7"
-    imgui-glium-renderer = "0.7"
-    imgui-winit-support = "0.7"
-    glium = "0.29"
+    bitfield = "0.21"
+    imgui = "0.12"
+    imgui-glow-renderer = "0.13"
+    imgui-winit-support = "0.13"
+    # glow = "0.18"
+    glutin = "0.32"
+    glutin-winit = "0.5"
     num-traits = "0.2"
-    num-derive = "0.3"
-    spin_sleep = "1.0"
+    num-derive = "0.5"
+    spin_sleep = "1.3"
     clipboard = "0.5"
 
 [dev-dependencies]
-    criterion = "0.3"
-    modular-bitfield = "0.11"
+    criterion = "0.8"
+    modular-bitfield = "0.13"
     bit_field = "0.10"
 
 # [[bench]]
@@ -32,4 +34,4 @@
     harness = false
 
 [profile.dev]
-	opt-level = 1
+	opt-level = 0

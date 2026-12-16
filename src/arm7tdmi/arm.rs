@@ -1240,7 +1240,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 						}
 					}
 				}
-				_ => panic!("IMPOSSIBLE")
+				_ => panic!("IMPOSSIBLE"),
 			}
 
 			// NOTE: PC Changed!!!
