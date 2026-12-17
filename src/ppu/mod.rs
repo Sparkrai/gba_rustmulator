@@ -7,7 +7,9 @@ use crate::system::MemoryInterface;
 use crate::system::{OAM_ADDR, PALETTE_RAM_ADDR, VRAM_ADDR};
 
 pub const PPU_REGISTERS_END: u32 = 0x56;
-pub const SCREEN_TOTAL_PIXELS: usize = 38400;
+pub const SCREEN_WIDTH: usize = 240;
+pub const SCREEN_HEIGHT: usize = 160;
+pub const SCREEN_TOTAL_PIXELS: usize = SCREEN_WIDTH * SCREEN_HEIGHT;
 pub const SPRITE_TILES_START_ADDRESS: usize = 0x10000;
 pub const SPRITE_PALETTE_START_INDEX: usize = 0x100;
 
@@ -86,59 +88,57 @@ pub enum ESpriteMode {
 	ObjWindow,
 }
 
-#[derive(Debug, Copy, Clone)]
-pub struct Color {
-	red: f32,
-	green: f32,
-	blue: f32,
+bitfield! {
+	#[derive(Copy, Clone)]
+	pub struct Color(u16);
+	impl Debug;
+	u8;
+	pub get_raw_red, _: 4, 0;
+	pub get_raw_green, _: 9, 5;
+	pub get_raw_blue, _: 14, 10;
 }
 
 impl Color {
-	pub fn new(data: u16) -> Self {
-		let r: u8 = data.bit_range(0x4, 0x0);
-		let g: u8 = data.bit_range(0x9, 0x5);
-		let b: u8 = data.bit_range(0xe, 0xa);
-
-		// TODO: Gamma correction!!!
-		//		const LCD_GAMMA: f32 = 4.0;
-		//		const OUT_GAMMA: f32 = 2.2;
-		//		let lb = f32::powf(b as f32 / 31.0, LCD_GAMMA);
-		//		let lg = f32::powf(g as f32 / 31.0, LCD_GAMMA);
-		//		let lr = f32::powf(r as f32 / 31.0, LCD_GAMMA);
-		//		let red = f32::powf(0.0 * lb + (50.0 / 255.0) * lg + 1.0 * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-		//		let green = f32::powf((30.0 / 255.0) * lb + (230.0 / 255.0) * lg + (10.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-		//		let blue = f32::powf((220.0 / 255.0) * lb + (10.0 / 255.0) * lg + (50.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-
-		let red = (r << 3 | r >> 2) as f32 / 255.0;
-		let green = (g << 3 | g >> 2) as f32 / 255.0;
-		let blue = (b << 3 | b >> 2) as f32 / 255.0;
-
-		Self { red, green, blue }
-	}
+	// 	pub fn new(data: u16) -> Self {
+	// 		let red: u8 = data.bit_range(0x4, 0x0);
+	// 		let green: u8 = data.bit_range(0x9, 0x5);
+	// 		let blue: u8 = data.bit_range(0xe, 0xa);
+	//
+	// 		// TODO: Gamma correction!!!
+	// 		//		const LCD_GAMMA: f32 = 4.0;
+	// 		//		const OUT_GAMMA: f32 = 2.2;
+	// 		//		let lb = f32::powf(b as f32 / 31.0, LCD_GAMMA);
+	// 		//		let lg = f32::powf(g as f32 / 31.0, LCD_GAMMA);
+	// 		//		let lr = f32::powf(r as f32 / 31.0, LCD_GAMMA);
+	// 		//		let red = f32::powf(0.0 * lb + (50.0 / 255.0) * lg + 1.0 * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+	// 		//		let green = f32::powf((30.0 / 255.0) * lb + (230.0 / 255.0) * lg + (10.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+	// 		//		let blue = f32::powf((220.0 / 255.0) * lb + (10.0 / 255.0) * lg + (50.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+	//
+	// 		// let red = red << 3 | red >> 2;
+	// 		// let green = green << 3 | green >> 2;
+	// 		// let blue = blue << 3 | blue >> 2;
+	//
+	// 		Self { data }
+	// 	}
 
 	pub fn zeroed() -> Self {
-		Self { red: 0.0, green: 0.0, blue: 0.0 }
+		Self(0)
 	}
 
-	pub fn get_red(&self) -> f32 {
-		self.red
+	pub fn get_red(&self) -> u8 {
+		((self.get_raw_red() as f32 / 31.0) * 255.0) as u8
 	}
 
-	pub fn get_green(&self) -> f32 {
-		self.green
+	pub fn get_green(&self) -> u8 {
+		((self.get_raw_green() as f32 / 31.0) * 255.0) as u8
 	}
 
-	pub fn get_blue(&self) -> f32 {
-		self.blue
+	pub fn get_blue(&self) -> u8 {
+		((self.get_raw_blue() as f32 / 31.0) * 255.0) as u8
 	}
 
 	pub fn get_value(&self) -> u16 {
-		let mut result = 0;
-		result.set_bit_range(4, 0, (self.red * 31.0) as u8);
-		result.set_bit_range(9, 5, (self.green * 31.0) as u8);
-		result.set_bit_range(14, 10, (self.blue * 31.0) as u8);
-
-		result
+		self.0
 	}
 }
 
@@ -196,7 +196,7 @@ impl SpriteEntry {
 	pub fn get_y_coord(&self) -> i32 {
 		let y = self.raw_y_coord() as i32;
 		// NOTE: Check if it's wrapping!!!
-		if y >= (160) {
+		if y >= (SCREEN_HEIGHT as i32) {
 			y - (1 << 8)
 		} else {
 			y
@@ -207,7 +207,7 @@ impl SpriteEntry {
 		FromPrimitive::from_u8(self.raw_sprite_mode()).unwrap()
 	}
 
-	pub fn get_size(&self) -> (usize, usize) {
+	pub fn get_size(&self) -> (u32, u32) {
 		let value = self.raw_shape() << 2 | self.raw_size();
 
 		match value {
@@ -392,16 +392,108 @@ impl PPU {
 		(false, false)
 	}
 
-	pub fn render(&mut self) -> Vec<f32> {
-		let mut pixels: Vec<f32>;
+	pub fn render(&mut self) -> Vec<u8> {
+		let mut pixels: Vec<u8>;
 		if !self.get_disp_cnt().get_forced_blank() {
-			let backdrop_color = &self.palette_ram[0];
+			let backdrop_color = self.palette_ram[0];
 			pixels = [backdrop_color.get_red(), backdrop_color.get_green(), backdrop_color.get_blue()]
 				.iter()
 				.cloned()
 				.cycle()
 				.take(SCREEN_TOTAL_PIXELS * 3)
 				.collect();
+
+			for scanline_index in 0..SCREEN_HEIGHT as u32 {
+				for pixel_x in 0..SCREEN_WIDTH as u32 {
+					// Render Sprites
+					let mut sprite_color = None;
+					if self.get_disp_cnt().get_screen_display_sprites() {
+						let is_1d_mapping = self.get_disp_cnt().get_sprite_1d_mapping();
+						// Reverse sprites for priority order (Sprite 0 = Front, Last Sprite = back)
+						let sprites = self.oam.iter().rev();
+						for sprite in sprites.filter(|s| s.get_is_affine() || !s.get_is_virtual_double_sized()) {
+							let (width, height) = sprite.get_size();
+							let sprite_center_x = (width / 2) as i32;
+							let sprite_center_y = (height / 2) as i32;
+
+							let half_width = if sprite.get_is_virtual_double_sized() { width as i32 } else { sprite_center_x };
+							let half_height = if sprite.get_is_virtual_double_sized() { height as i32 } else { sprite_center_y };
+
+							let sprite_screen_y = sprite.get_y_coord();
+							let sprite_screen_x = sprite.get_x_coord();
+							// NOTE: These values wrap around
+							if sprite_screen_y >= scanline_index as i32
+								|| sprite_screen_y + (half_height * 2 as i32) < scanline_index as i32
+								|| sprite_screen_x >= pixel_x as i32
+								|| sprite_screen_x + (half_width * 2 as i32) < pixel_x as i32
+							{
+								continue;
+							}
+
+							let tiles_per_row = if sprite.get_is_256_palette() { 16 } else { 32 };
+							let tile_length = if sprite.get_is_256_palette() { 64 } else { 32 };
+							let start_tile_address = (SPRITE_TILES_START_ADDRESS as u32) + sprite.get_tile_index() as u32 * 32;
+
+							let sprite_pixel_x;
+							let sprite_pixel_y;
+							if sprite.get_is_affine() {
+								let affine_matrix_starting_sprite = sprite.get_affine_matrix_index() * 4;
+								let pa = self.oam[affine_matrix_starting_sprite].get_affine_data().get_value();
+								let pb = self.oam[affine_matrix_starting_sprite + 1].get_affine_data().get_value();
+								let pc = self.oam[affine_matrix_starting_sprite + 2].get_affine_data().get_value();
+								let pd = self.oam[affine_matrix_starting_sprite + 3].get_affine_data().get_value();
+
+								let ix = pixel_x as i32 - sprite_screen_x - half_width;
+								let iy = scanline_index as i32 - sprite_screen_y - half_height;
+								let px = (pa * ix + pb * iy) >> 8;
+								let py = (pc * ix + pd * iy) >> 8;
+								sprite_pixel_x = sprite_center_x + px;
+								sprite_pixel_y = sprite_center_y + py;
+							} else {
+								sprite_pixel_x = pixel_x as i32 - sprite_screen_x;
+								sprite_pixel_y = scanline_index as i32 - sprite_screen_y;
+							}
+
+							if sprite_pixel_x >= 0 && sprite_pixel_x < width as i32 && sprite_pixel_y >= 0 && sprite_pixel_y < height as i32 {
+								let tx = sprite_pixel_x as u32 / 8;
+								let ty = sprite_pixel_y as u32 / 8;
+								let tile_address = if is_1d_mapping {
+									let tile = tx + ty * (width / 8);
+									start_tile_address + tile * tile_length
+								} else {
+									let tile = tx + ty * tiles_per_row;
+									start_tile_address + tile * tile_length
+								};
+
+								let tile_pixel = ((sprite_pixel_x % 8) + (sprite_pixel_y % 8) * 8) as usize;
+								if sprite.get_is_256_palette() {
+									let palette_entry = self.vram[tile_address as usize + tile_pixel] as usize;
+
+									if palette_entry != 0 {
+										sprite_color = Some(self.palette_ram[SPRITE_PALETTE_START_INDEX + palette_entry]);
+									}
+								} else {
+									let palette_entry = self.vram[tile_address as usize + tile_pixel / 2] as usize;
+
+									if palette_entry != 0 {
+										let palette_offset = sprite.get_palette_number() as usize * 16;
+										let palette_index = (palette_entry >> ((tile_pixel & 1) * 4)) & 0xf;
+										let color_address = SPRITE_PALETTE_START_INDEX + palette_offset + palette_index;
+
+										sprite_color = Some(self.palette_ram[color_address]);
+									}
+								}
+							}
+						}
+					}
+
+					let final_color = sprite_color.unwrap_or(backdrop_color);
+					let pixel_index = (pixel_x as usize + (scanline_index as usize * SCREEN_WIDTH)) * 3;
+					pixels[pixel_index] = final_color.get_red();
+					pixels[pixel_index + 1] = final_color.get_green();
+					pixels[pixel_index + 2] = final_color.get_blue();
+				}
+			}
 
 			if let Some(video_mode) = self.disp_cnt.get_bg_mode() {
 				match video_mode {
@@ -424,8 +516,8 @@ impl PPU {
 
 									let bg_affine_matrix = self.get_bg_affine_matrix(i - 2);
 
-									for screen_y in 0..160 {
-										for screen_x in 0..240 {
+									for screen_y in 0..SCREEN_HEIGHT as i32 {
+										for screen_x in 0..SCREEN_WIDTH as i32 {
 											let pixel_x = (bg_affine_matrix.get_x().get_value()
 												+ bg_affine_matrix.get_pa().get_value() * screen_x
 												+ bg_affine_matrix.get_pb().get_value() * screen_y)
@@ -442,7 +534,7 @@ impl PPU {
 											let pixel_x = pixel_x as u32 % bg_size as u32;
 											let pixel_y = pixel_y as u32 % bg_size as u32;
 
-											let pixel_index = (screen_x as usize + (screen_y as usize * 240)) * 3;
+											let pixel_index = (screen_x as usize + (screen_y as usize * SCREEN_WIDTH)) * 3;
 
 											let tx = pixel_x / 8;
 											let ty = pixel_y / 8;
@@ -476,13 +568,13 @@ impl PPU {
 									let bg_x = self.get_bg_hofs(i) as i32;
 									let bg_y = self.get_bg_vofs(i) as i32;
 
-									for screen_y in 0..160 {
-										for screen_x in 0..240 {
+									for screen_y in 0..SCREEN_HEIGHT as i32 {
+										for screen_x in 0..SCREEN_WIDTH as i32 {
 											// NOTE: These values wrap around
 											let pixel_x = (bg_x + screen_x) % width;
 											let pixel_y = (bg_y + screen_y) % height;
 
-											let pixel_index = (screen_x as usize + (screen_y as usize * 240)) * 3;
+											let pixel_index = (screen_x as usize + (screen_y as usize * SCREEN_WIDTH)) * 3;
 
 											let tx = pixel_x as usize / 8;
 											let ty = pixel_y as usize / 8;
@@ -492,7 +584,7 @@ impl PPU {
 											let h_flip = bg_map.get_h_flip();
 											let v_flip = bg_map.get_v_flip();
 
-											let tile_pixel = ((pixel_x % 8) + (pixel_y % 8) * 8) as usize;
+											let tile_pixel = ((if h_flip { 7 - pixel_x } else { pixel_x } % 8) + (if v_flip { 7 - pixel_y } else { pixel_y } % 8) * 8) as usize;
 											if bg_cnt.get_is_256_palette() {
 												let tile_address = bg_cnt.get_tile_data_address() + (tile_number * 64);
 												let palette_entry = self.vram[tile_address + tile_pixel] as usize;
@@ -529,9 +621,9 @@ impl PPU {
 					EVideoMode::Mode4 => {
 						let starting_address = if self.get_disp_cnt().get_display_frame_1() { 0xA000 } else { 0x0 };
 
-						for y in 0..160 {
-							for x in 0..240 {
-								let bitmap_index = x as usize + (y as usize * 240);
+						for y in 0..SCREEN_HEIGHT {
+							for x in 0..SCREEN_WIDTH {
+								let bitmap_index = x as usize + (y as usize * SCREEN_WIDTH);
 								let pixel_index = bitmap_index * 3;
 								let palette_entry = self.vram[starting_address + bitmap_index] as usize;
 
@@ -545,102 +637,9 @@ impl PPU {
 					}
 					EVideoMode::Mode5 => {}
 				}
-
-				// Sprites
-				if self.get_disp_cnt().get_screen_display_sprites() {
-					let is_1d_mapping = self.get_disp_cnt().get_sprite_1d_mapping();
-					// Reverse sprites for priority order (Sprite 0 = Front, Last Sprite = back)
-					let sprites = self.oam.iter().rev();
-					for sprite in sprites.filter(|s| s.get_is_affine() || !s.get_is_virtual_double_sized()) {
-						let (width, height) = sprite.get_size();
-						let tiles_per_row = if sprite.get_is_256_palette() { 16 } else { 32 };
-						let tile_length = if sprite.get_is_256_palette() { 64 } else { 32 };
-						let start_tile_address = SPRITE_TILES_START_ADDRESS + sprite.get_tile_index() as usize * 32;
-
-						let pixel_x0 = (width / 2) as i32;
-						let pixel_y0 = (height / 2) as i32;
-
-						let half_width = if sprite.get_is_virtual_double_sized() { width as i32 } else { pixel_x0 };
-						let half_height = if sprite.get_is_virtual_double_sized() { height as i32 } else { pixel_y0 };
-
-						for y in -half_height..half_height {
-							for x in -half_width..half_width {
-								let pixel_x;
-								let pixel_y;
-								if sprite.get_is_affine() {
-									let affine_matrix_starting_sprite = sprite.get_affine_matrix_index() * 4;
-									let pa = self.oam[affine_matrix_starting_sprite].get_affine_data().get_value();
-									let pb = self.oam[affine_matrix_starting_sprite + 1].get_affine_data().get_value();
-									let pc = self.oam[affine_matrix_starting_sprite + 2].get_affine_data().get_value();
-									let pd = self.oam[affine_matrix_starting_sprite + 3].get_affine_data().get_value();
-
-									pixel_x = pixel_x0 + ((pa * x + pb * y) >> 8);
-									pixel_y = pixel_y0 + ((pc * x + pd * y) >> 8);
-								} else {
-									pixel_x = pixel_x0 + x;
-									pixel_y = pixel_y0 + y;
-								}
-
-								// NOTE: These values wrap around
-								let screen_x = sprite.get_x_coord() + half_width + x;
-								let screen_y = sprite.get_y_coord() + half_height + y;
-
-								// Y has range -127/127 (within 160 vertical screen size)
-								if screen_x >= 0
-									&& screen_y >= 0
-									&& screen_x < 240
-									&& screen_y < 160
-									&& pixel_x >= 0
-									&& pixel_x < width as i32
-									&& pixel_y >= 0
-									&& pixel_y < height as i32
-								{
-									let pixel_index = (screen_x as usize + (screen_y as usize * 240)) * 3;
-
-									let tx = pixel_x as usize / 8;
-									let ty = pixel_y as usize / 8;
-									let tile_address = if is_1d_mapping {
-										let tile = tx + ty * (width / 8);
-										start_tile_address + tile * tile_length
-									} else {
-										let tile = tx + ty * tiles_per_row;
-										start_tile_address + tile * tile_length
-									};
-
-									let tile_pixel = ((pixel_x % 8) + (pixel_y % 8) * 8) as usize;
-									if sprite.get_is_256_palette() {
-										let palette_entry = self.vram[tile_address + tile_pixel] as usize;
-
-										if palette_entry != 0 {
-											let color = self.palette_ram[SPRITE_PALETTE_START_INDEX + palette_entry];
-
-											pixels[pixel_index] = color.get_red();
-											pixels[pixel_index + 1] = color.get_green();
-											pixels[pixel_index + 2] = color.get_blue();
-										}
-									} else {
-										let palette_entry = self.vram[tile_address + tile_pixel / 2] as usize;
-
-										if palette_entry != 0 {
-											let palette_offset = sprite.get_palette_number() as usize * 16;
-											let palette_index = (palette_entry >> ((tile_pixel & 1) * 4)) & 0xf;
-											let color_address = SPRITE_PALETTE_START_INDEX + palette_offset + palette_index;
-
-											let color = self.palette_ram[color_address];
-
-											pixels[pixel_index] = color.get_red();
-											pixels[pixel_index + 1] = color.get_green();
-											pixels[pixel_index + 2] = color.get_blue();
-										}
-									}
-								}
-							}
-						}
-					}
-				}
 			}
 		} else {
-			pixels = vec![1.0; SCREEN_TOTAL_PIXELS * 3];
+			pixels = vec![31; SCREEN_TOTAL_PIXELS * 3];
 		}
 
 		pixels
@@ -1011,7 +1010,7 @@ impl MemoryInterface for PPU {
 			// NOTE: Writes to BG (6000000h-600FFFFh) (or 6000000h-6013FFFh in Bitmap mode) and to Palette (5000000h-50003FFh) are writing the new 8bit value to BOTH upper and lower 8bits of the addressed halfword, ie. "[addr AND NOT 1]=data*101h"
 			PALETTE_RAM_ADDR => {
 				let addr = address as usize & 0x3ff;
-				let color = Color::new((value as u16) * 0x101);
+				let color = Color((value as u16) * 0x101);
 				self.palette_ram[addr / 2] = color;
 			}
 			VRAM_ADDR => {
@@ -1124,7 +1123,7 @@ impl MemoryInterface for PPU {
 				}
 				PALETTE_RAM_ADDR => {
 					let addr = address as usize & 0x3ff;
-					let color = Color::new(value);
+					let color = Color(value);
 					self.palette_ram[addr / 2] = color;
 				}
 				VRAM_ADDR => {
@@ -1250,8 +1249,8 @@ impl MemoryInterface for PPU {
 				}
 				PALETTE_RAM_ADDR => {
 					let addr = (address as usize & 0x3ff) / 2;
-					let color_lo = Color::new(value.bit_range(15, 0));
-					let color_hi = Color::new(value.bit_range(31, 16));
+					let color_lo = Color(value.bit_range(15, 0));
+					let color_hi = Color(value.bit_range(31, 16));
 					self.palette_ram[addr] = color_lo;
 					self.palette_ram[addr + 1] = color_hi;
 				}

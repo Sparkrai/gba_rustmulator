@@ -219,63 +219,54 @@ fn main() {
 						});
 
 						// NOTE: Render window!!!
-						ui.window("Render")
-							.size([0.0, 0.0], Condition::Always)
-							.resizable(true)
-							.position([900.0, 600.0], Condition::FirstUseEver)
-							.build(|| {
-								let frame_texture = bus.ppu.render();
-								let mut frame_bytes = vec![0u8; frame_texture.len()].into_boxed_slice();
-								for (i, channel) in frame_texture.iter().enumerate() {
-									frame_bytes[i] = (channel * 256.0) as u8;
-								}
+						ui.window("Render").resizable(true).position([800.0, 600.0], Condition::FirstUseEver).build(|| {
+							let frame_texture = bus.ppu.render();
+							// let frame_bytes = frame_texture.iter().map(|channel| (*channel * 256.0) as u8).collect::<Vec<u8>>().into_boxed_slice();
 
-								let render_gl_texture = textures.get(render_gl_texture_id).expect("Failed to get GL texture");
-								unsafe {
-									// bind texture, all upcoming GL_TEXTURE_2D operations now have effect on this texture object
-									gl.bind_texture(imgui_glow_renderer::glow::TEXTURE_2D, Some(*render_gl_texture));
+							unsafe {
+								// bind texture, all upcoming GL_TEXTURE_2D operations now have effect on this texture object
+								gl.bind_texture(imgui_glow_renderer::glow::TEXTURE_2D, Some(render_gl_texture));
 
-									// set the texture wrapping & repeat parameters
-									gl.tex_parameter_i32(
-										imgui_glow_renderer::glow::TEXTURE_2D,
-										imgui_glow_renderer::glow::TEXTURE_WRAP_S,
-										imgui_glow_renderer::glow::CLAMP_TO_BORDER as i32,
-									);
-									gl.tex_parameter_i32(
-										imgui_glow_renderer::glow::TEXTURE_2D,
-										imgui_glow_renderer::glow::TEXTURE_WRAP_T,
-										imgui_glow_renderer::glow::CLAMP_TO_BORDER as i32,
-									);
+								// set the texture wrapping & repeat parameters
+								gl.tex_parameter_i32(
+									imgui_glow_renderer::glow::TEXTURE_2D,
+									imgui_glow_renderer::glow::TEXTURE_WRAP_S,
+									imgui_glow_renderer::glow::CLAMP_TO_BORDER as i32,
+								);
+								gl.tex_parameter_i32(
+									imgui_glow_renderer::glow::TEXTURE_2D,
+									imgui_glow_renderer::glow::TEXTURE_WRAP_T,
+									imgui_glow_renderer::glow::CLAMP_TO_BORDER as i32,
+								);
 
-									// set texture filtering parameters
-									gl.tex_parameter_i32(
-										imgui_glow_renderer::glow::TEXTURE_2D,
-										imgui_glow_renderer::glow::TEXTURE_MAG_FILTER,
-										imgui_glow_renderer::glow::LINEAR as i32,
-									);
-									gl.tex_parameter_i32(
-										imgui_glow_renderer::glow::TEXTURE_2D,
-										imgui_glow_renderer::glow::TEXTURE_MIN_FILTER,
-										imgui_glow_renderer::glow::LINEAR as i32,
-									);
+								// set texture filtering parameters
+								gl.tex_parameter_i32(
+									imgui_glow_renderer::glow::TEXTURE_2D,
+									imgui_glow_renderer::glow::TEXTURE_MAG_FILTER,
+									imgui_glow_renderer::glow::LINEAR as i32,
+								);
+								gl.tex_parameter_i32(
+									imgui_glow_renderer::glow::TEXTURE_2D,
+									imgui_glow_renderer::glow::TEXTURE_MIN_FILTER,
+									imgui_glow_renderer::glow::LINEAR as i32,
+								);
 
-									// Give the image to OpenGL
+								// Give the image to OpenGL
+								gl.tex_image_2d(
+									imgui_glow_renderer::glow::TEXTURE_2D,
+									0,
+									imgui_glow_renderer::glow::RGB as i32,
+									240,
+									160,
+									0,
+									imgui_glow_renderer::glow::RGB,
+									imgui_glow_renderer::glow::UNSIGNED_BYTE,
+									Some(&frame_texture),
+								);
+							}
 
-									gl.tex_image_2d(
-										imgui_glow_renderer::glow::TEXTURE_2D,
-										0,
-										imgui_glow_renderer::glow::RGB8 as i32,
-										480,
-										320,
-										0,
-										imgui_glow_renderer::glow::RGB8,
-										imgui_glow_renderer::glow::UNSIGNED_BYTE,
-										Some(&frame_bytes),
-									);
-								}
-
-								Image::new(render_gl_texture_id, [480.0, 320.0]).build(&ui);
-							});
+							Image::new(render_gl_texture_id, [480.0, 320.0]).build(&ui);
+						});
 
 						if show_cpu_debug_window {
 							build_cpu_debug_window(&cpu, &&mut ui, &mut show_cpu_debug_window);
@@ -323,14 +314,14 @@ fn main() {
 									let tiles_row_offset = ((i / 64) / TILES_PER_ROW) * 64 * TILES_PER_ROW;
 									let pixel_index = ((i % 8) + tile_offset + tiles_row_offset + row_offset) * 3;
 
-									pixels[pixel_index as usize] = (color.get_red() * 256.0) as u8;
-									pixels[pixel_index as usize + 1] = (color.get_green() * 256.0) as u8;
-									pixels[pixel_index as usize + 2] = (color.get_blue() * 256.0) as u8;
+									pixels[pixel_index as usize] = color.get_red();
+									pixels[pixel_index as usize + 1] = color.get_green();
+									pixels[pixel_index as usize + 2] = color.get_blue();
 								}
 
 								unsafe {
 									// bind texture, all upcoming GL_TEXTURE_2D operations now have effect on this texture object
-									gl.bind_texture(imgui_glow_renderer::glow::TEXTURE_2D, Some(render_gl_texture));
+									gl.bind_texture(imgui_glow_renderer::glow::TEXTURE_2D, Some(tiles_gl_texture));
 
 									// set the texture wrapping & repeat parameters
 									gl.tex_parameter_i32(
@@ -390,22 +381,22 @@ fn main() {
 									let tile_length = if sprite.get_is_256_palette() { 64 } else { 32 };
 									let start_tile_address = sprite_tiles_start + sprite.get_tile_index() * 32;
 
-									let mut pixels = vec![0u8; width * height * 3];
+									let mut pixels = vec![0u8; (width * height * 3) as usize];
 									let tiles_x = width / 8;
 									for tx in 0..tiles_x {
 										for ty in 0..height / 8 {
 											let tile_address = if is_1d_mapping {
 												let tile = tx + ty * tiles_x;
-												start_tile_address + tile * tile_length
+												start_tile_address as u32 + tile * tile_length
 											} else {
 												let tile = tx + ty * tiles_per_row;
-												start_tile_address + tile * tile_length
+												start_tile_address as u32 + tile * tile_length
 											};
 
 											for x in 0..8 {
 												for y in 0..8 {
 													let tile_pixel = x + y * 8;
-													let pixel_index = (tx * 8 + ty * 64 * tiles_x + (x + y * width as u32) as usize) * 3;
+													let pixel_index = (tx * 8 + ty * 64 * tiles_x + (x + y * width as u32)) as usize * 3;
 
 													let color;
 													if sprite.get_is_256_palette() {
@@ -422,9 +413,9 @@ fn main() {
 														color = bus.ppu.palette_ram[color_address];
 													}
 
-													pixels[pixel_index] = (color.get_red() * 256.0) as u8;
-													pixels[pixel_index + 1] = (color.get_green() * 256.0) as u8;
-													pixels[pixel_index + 2] = (color.get_blue() * 256.0) as u8;
+													pixels[pixel_index] = color.get_red();
+													pixels[pixel_index + 1] = color.get_green();
+													pixels[pixel_index + 2] = color.get_blue();
 												}
 											}
 										}

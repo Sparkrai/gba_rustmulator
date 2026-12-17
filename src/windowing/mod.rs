@@ -38,7 +38,7 @@ pub fn init(title: &str) -> System {
 	};
 	let event_loop = EventLoop::new().unwrap();
 	event_loop.set_control_flow(ControlFlow::Poll);
-	let window_attributes = WindowAttributes::default().with_title(title).with_inner_size(LogicalSize::new(1024, 768));
+	let window_attributes = WindowAttributes::default().with_title(title).with_maximized(true);
 	let (window, cfg) = glutin_winit::DisplayBuilder::new()
 		.with_window_attributes(Some(window_attributes))
 		.build(&event_loop, ConfigTemplateBuilder::new(), |mut configs| configs.next().unwrap())

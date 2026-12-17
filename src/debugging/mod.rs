@@ -116,9 +116,9 @@ pub fn build_memory_debug_window(
 
 pub fn build_tiles_debug_window(bus: &SystemBus, show_tiles_window: &mut bool, is_palette: &mut bool, texture_id: TextureId, ui: &&mut Ui) {
 	ui.window("Tiles")
-		.size([0.0, 0.0], Condition::FirstUseEver)
+		.size([260.0, 800.0], Condition::FirstUseEver)
 		.opened(show_tiles_window)
-		.position([1400.0, 75.0], Condition::FirstUseEver)
+		.position([1500.0, 75.0], Condition::FirstUseEver)
 		.build(|| {
 			ui.text("Palette:");
 			for (index, color) in bus.ppu.get_palettes_colors().iter().enumerate() {
@@ -126,11 +126,14 @@ pub fn build_tiles_debug_window(bus: &SystemBus, show_tiles_window: &mut bool, i
 					ui.same_line();
 				}
 
-				ui.color_button_config("##", [color.get_red(), color.get_green(), color.get_blue(), 1.0])
-					.border(false)
-					.size([6.0, 6.0])
-					.tooltip(true)
-					.build();
+				ui.color_button_config(
+					"##",
+					[color.get_red() as f32 * 256.0, color.get_green() as f32 * 256.0, color.get_blue() as f32 * 256.0, 1.0],
+				)
+				.border(false)
+				.size([6.0, 6.0])
+				.tooltip(true)
+				.build();
 			}
 
 			ui.checkbox("256 Colors", is_palette);
@@ -145,7 +148,7 @@ pub fn build_sprites_debug_window(show_sprites_window: &mut bool, texture_ids: &
 	ui.window("Sprites")
 		.size([600.0, 700.0], Condition::FirstUseEver)
 		.opened(show_sprites_window)
-		.position([1400.0, 75.0], Condition::FirstUseEver)
+		.position([1800.0, 75.0], Condition::FirstUseEver)
 		.build(|| {
 			ui.columns(8, "##", true);
 			for texture_id in texture_ids {
@@ -233,7 +236,7 @@ pub fn build_io_registers_window(bus: &SystemBus, show_io_registers_window: &mut
 	ui.window("I/O Registers")
 		.size([400.0, 150.0], Condition::FirstUseEver)
 		.opened(show_io_registers_window)
-		.position([200.0, 1300.0], Condition::FirstUseEver)
+		.position([100.0, 800.0], Condition::FirstUseEver)
 		.build(|| {
 			let registers = [
 				"0x04000000: DISPCNT",
