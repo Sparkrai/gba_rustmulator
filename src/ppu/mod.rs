@@ -135,8 +135,8 @@ impl Color {
 	pub fn get_value(&self) -> u16 {
 		let mut result = 0;
 		result.set_bit_range(4, 0, (self.red * 31.0) as u8);
-		result.set_bit_range(9, 5, (self.red * 31.0) as u8);
-		result.set_bit_range(14, 10, (self.red * 31.0) as u8);
+		result.set_bit_range(9, 5, (self.green * 31.0) as u8);
+		result.set_bit_range(14, 10, (self.blue * 31.0) as u8);
 
 		result
 	}
@@ -587,9 +587,13 @@ impl PPU {
 
 								// Y has range -127/127 (within 160 vertical screen size)
 								if screen_x >= 0
-									&& screen_y >= 0 && screen_x < 240 && screen_y < 160
-									&& pixel_x >= 0 && pixel_x < width as i32
-									&& pixel_y >= 0 && pixel_y < height as i32
+									&& screen_y >= 0
+									&& screen_x < 240
+									&& screen_y < 160
+									&& pixel_x >= 0
+									&& pixel_x < width as i32
+									&& pixel_y >= 0
+									&& pixel_y < height as i32
 								{
 									let pixel_index = (screen_x as usize + (screen_y as usize * 240)) * 3;
 
@@ -948,9 +952,7 @@ impl MemoryInterface for PPU {
 				let clamped_address = compute_vram_address(address);
 				self.vram[clamped_address]
 			}
-			OAM_ADDR => unsafe {
-				*((self.oam.as_ptr() as *mut u8).add((address & 0x3ff) as usize))
-			}
+			OAM_ADDR => unsafe { *((self.oam.as_ptr() as *mut u8).add((address & 0x3ff) as usize)) },
 			_ => 0x0, // TODO: Return proper invalid value
 		}
 	}

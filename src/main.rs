@@ -50,7 +50,7 @@ fn main() {
 		let mut show_sprites_window = true;
 		let mut show_demo_window = false;
 
-		let mut debug_mode = true;
+		let mut debug_mode = false;
 		let mut execute_step = false;
 		let mut breakpoint_set = false;
 		let mut write_flow_to_file = false;
@@ -225,8 +225,10 @@ fn main() {
 							.position([900.0, 600.0], Condition::FirstUseEver)
 							.build(|| {
 								let frame_texture = bus.ppu.render();
-								let frame_bytes: &[u8] =
-									unsafe { std::slice::from_raw_parts(frame_texture.as_ptr() as *const u8, frame_texture.len() * std::mem::size_of::<i32>()) };
+								let mut frame_bytes = vec![0u8; frame_texture.len()].into_boxed_slice();
+								for (i, channel) in frame_texture.iter().enumerate() {
+									frame_bytes[i] = (channel * 256.0) as u8;
+								}
 
 								let render_gl_texture = textures.get(render_gl_texture_id).expect("Failed to get GL texture");
 								unsafe {
@@ -262,13 +264,13 @@ fn main() {
 									gl.tex_image_2d(
 										imgui_glow_renderer::glow::TEXTURE_2D,
 										0,
-										imgui_glow_renderer::glow::RGB as i32,
+										imgui_glow_renderer::glow::RGB8 as i32,
 										480,
 										320,
 										0,
-										imgui_glow_renderer::glow::RGB,
+										imgui_glow_renderer::glow::RGB8,
 										imgui_glow_renderer::glow::UNSIGNED_BYTE,
-										Some(frame_bytes),
+										Some(&frame_bytes),
 									);
 								}
 
@@ -321,9 +323,9 @@ fn main() {
 									let tiles_row_offset = ((i / 64) / TILES_PER_ROW) * 64 * TILES_PER_ROW;
 									let pixel_index = ((i % 8) + tile_offset + tiles_row_offset + row_offset) * 3;
 
-									pixels[pixel_index as usize] = (color.get_red() / 256.0) as u8;
-									pixels[pixel_index as usize + 1] = (color.get_green() / 256.0) as u8;
-									pixels[pixel_index as usize + 2] = (color.get_blue() / 256.0) as u8;
+									pixels[pixel_index as usize] = (color.get_red() * 256.0) as u8;
+									pixels[pixel_index as usize + 1] = (color.get_green() * 256.0) as u8;
+									pixels[pixel_index as usize + 2] = (color.get_blue() * 256.0) as u8;
 								}
 
 								unsafe {
@@ -420,9 +422,9 @@ fn main() {
 														color = bus.ppu.palette_ram[color_address];
 													}
 
-													pixels[pixel_index] = (color.get_red() / 256.0) as u8;
-													pixels[pixel_index + 1] = (color.get_green() / 256.0) as u8;
-													pixels[pixel_index + 2] = (color.get_blue() / 256.0) as u8;
+													pixels[pixel_index] = (color.get_red() * 256.0) as u8;
+													pixels[pixel_index + 1] = (color.get_green() * 256.0) as u8;
+													pixels[pixel_index + 2] = (color.get_blue() * 256.0) as u8;
 												}
 											}
 										}
@@ -472,8 +474,8 @@ fn main() {
 											imgui_glow_renderer::glow::TEXTURE_2D,
 											0,
 											imgui_glow_renderer::glow::RGB as i32,
-											256,
-											384,
+											width as i32,
+											height as i32,
 											0,
 											imgui_glow_renderer::glow::RGB,
 											imgui_glow_renderer::glow::UNSIGNED_BYTE,
