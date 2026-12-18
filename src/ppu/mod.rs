@@ -1,3 +1,5 @@
+use std::ops::{Add, Mul, Sub};
+
 use bitfield::*;
 use num_derive::*;
 use num_traits::FromPrimitive;
@@ -12,6 +14,7 @@ pub const SCREEN_HEIGHT: usize = 160;
 pub const SCREEN_TOTAL_PIXELS: usize = SCREEN_WIDTH * SCREEN_HEIGHT;
 pub const SPRITE_TILES_START_ADDRESS: usize = 0x10000;
 pub const SPRITE_PALETTE_START_INDEX: usize = 0x100;
+pub const SCREENBLOCK_ENTRIES: usize = 0x400;
 
 pub const PALETTE_RAM_SIZE: usize = 1024;
 pub const VRAM_SIZE: usize = 0x1_8000;
@@ -89,7 +92,7 @@ pub enum ESpriteMode {
 }
 
 bitfield! {
-	#[derive(Copy, Clone)]
+	#[derive(Default, Copy, Clone, PartialEq)]
 	pub struct Color(u16);
 	impl Debug;
 	u8;
@@ -99,27 +102,21 @@ bitfield! {
 }
 
 impl Color {
-	// 	pub fn new(data: u16) -> Self {
-	// 		let red: u8 = data.bit_range(0x4, 0x0);
-	// 		let green: u8 = data.bit_range(0x9, 0x5);
-	// 		let blue: u8 = data.bit_range(0xe, 0xa);
-	//
-	// 		// TODO: Gamma correction!!!
-	// 		//		const LCD_GAMMA: f32 = 4.0;
-	// 		//		const OUT_GAMMA: f32 = 2.2;
-	// 		//		let lb = f32::powf(b as f32 / 31.0, LCD_GAMMA);
-	// 		//		let lg = f32::powf(g as f32 / 31.0, LCD_GAMMA);
-	// 		//		let lr = f32::powf(r as f32 / 31.0, LCD_GAMMA);
-	// 		//		let red = f32::powf(0.0 * lb + (50.0 / 255.0) * lg + 1.0 * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-	// 		//		let green = f32::powf((30.0 / 255.0) * lb + (230.0 / 255.0) * lg + (10.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-	// 		//		let blue = f32::powf((220.0 / 255.0) * lb + (10.0 / 255.0) * lg + (50.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-	//
-	// 		// let red = red << 3 | red >> 2;
-	// 		// let green = green << 3 | green >> 2;
-	// 		// let blue = blue << 3 | blue >> 2;
-	//
-	// 		Self { data }
-	// 	}
+	pub fn new(red: u8, green: u8, blue: u8) -> Self {
+		let r = red as u16 >> 3;
+		let g = green as u16 >> 3;
+		let b = blue as u16 >> 3;
+
+		Self((r & 0x1f) | ((g & 0x1f) << 5) | ((b & 0x1f) << 10))
+	}
+
+	fn new_raw(red: u8, green: u8, blue: u8) -> Self {
+		Self((red as u16) | ((green as u16) << 5) | ((blue as u16) << 10))
+	}
+
+	pub fn white() -> Self {
+		Self::new_raw(31, 31, 31)
+	}
 
 	pub fn zeroed() -> Self {
 		Self(0)
@@ -139,6 +136,58 @@ impl Color {
 
 	pub fn get_value(&self) -> u16 {
 		self.0
+	}
+
+	pub fn min(&self, rhs: u8) -> Self {
+		let red = self.get_raw_red().min(rhs);
+		let green = self.get_raw_green().min(rhs);
+		let blue = self.get_raw_blue().min(rhs);
+
+		Self::new_raw(red, green, blue)
+	}
+
+	pub fn max(&self, rhs: u8) -> Self {
+		let red = self.get_raw_red().max(rhs);
+		let green = self.get_raw_green().max(rhs);
+		let blue = self.get_raw_blue().max(rhs);
+
+		Self::new_raw(red, green, blue)
+	}
+}
+
+impl Add for Color {
+	type Output = Self;
+
+	fn add(self, other: Self) -> Self {
+		let red = (self.get_raw_red() + other.get_raw_red()).min(31);
+		let green = (self.get_raw_green() + other.get_raw_green()).min(31);
+		let blue = (self.get_raw_blue() + other.get_raw_blue()).min(31);
+
+		Self::new_raw(red, green, blue)
+	}
+}
+
+impl Sub for Color {
+	type Output = Self;
+
+	fn sub(self, other: Self) -> Self {
+		let red = self.get_raw_red().wrapping_sub(other.get_raw_red());
+		let green = self.get_raw_green().wrapping_sub(other.get_raw_green());
+		let blue = self.get_raw_blue().wrapping_sub(other.get_raw_blue());
+
+		Self::new_raw(red, green, blue)
+	}
+}
+
+impl Mul<f32> for Color {
+	type Output = Self;
+
+	fn mul(self, rhs: f32) -> Self::Output {
+		let red = (self.get_raw_red() as f32 * rhs).min(31.0) as u8;
+		let green = (self.get_raw_green() as f32 * rhs).min(31.0) as u8;
+		let blue = (self.get_raw_blue() as f32 * rhs).min(31.0) as u8;
+
+		Self::new_raw(red, green, blue)
 	}
 }
 
@@ -239,6 +288,14 @@ fn compute_vram_address(address: u32) -> usize {
 	} else {
 		clamped_address
 	}
+}
+
+#[derive(Debug, Default)]
+struct SpriteRenderState {
+	sprite_color: Option<Color>,
+	priority: u8,
+	is_in_window_obj: bool,
+	is_translucent: bool,
 }
 
 pub struct PPU {
@@ -415,13 +472,14 @@ impl PPU {
 			v_irq = false;
 		}
 
-		// Render the current pixel (if not in forced blank)
+		// Render the current pixel (if not in blanking)
 		if !self.get_disp_cnt().get_forced_blank() && !self.disp_stat.get_h_blank() && !self.disp_stat.get_v_blank() {
 			let backdrop_color = self.palette_ram[0];
 
 			// One dot is 4 CPU cycles, and each scanline is 1232 cycles long (308 dots)
 			let screen_y = v_count as i32;
-			let screen_x = (current_cycle as i32 % 1232) / 4;
+			let screen_x = (current_cycle % 1232) as i32 / 4;
+			debug_assert!(screen_x >= 0 && screen_x < SCREEN_WIDTH as i32 && screen_y >= 0 && screen_y < SCREEN_HEIGHT as i32);
 
 			if let Some(video_mode) = self.disp_cnt.get_bg_mode() {
 				match video_mode {
@@ -429,9 +487,7 @@ impl PPU {
 						let mut bg_colors = [None, None, None, None];
 
 						// Render Sprites
-						let mut sprite_color = None;
-						let mut is_in_window_obj = false;
-						let mut obj_priority = 3;
+						let mut sprite_state = SpriteRenderState::default();
 						if self.disp_cnt.get_screen_display_sprites() {
 							let is_1d_mapping = self.get_disp_cnt().get_sprite_1d_mapping();
 							// Reverse sprites for priority order (Sprite 0 = Front, Last Sprite = back)
@@ -496,10 +552,11 @@ impl PPU {
 
 										if palette_entry != 0 {
 											if sprite.get_sprite_mode() == ESpriteMode::ObjWindow {
-												is_in_window_obj = true;
+												sprite_state.is_in_window_obj = true;
 											} else {
-												sprite_color = Some(self.palette_ram[SPRITE_PALETTE_START_INDEX + palette_entry]);
-												obj_priority = sprite.get_priority();
+												sprite_state.sprite_color = Some(self.palette_ram[SPRITE_PALETTE_START_INDEX + palette_entry]);
+												sprite_state.priority = sprite.get_priority();
+												sprite_state.is_translucent = sprite.get_sprite_mode() == ESpriteMode::SemiTransparent;
 											}
 										}
 									} else {
@@ -507,14 +564,15 @@ impl PPU {
 
 										if palette_entry != 0 {
 											if sprite.get_sprite_mode() == ESpriteMode::ObjWindow {
-												is_in_window_obj = true;
+												sprite_state.is_in_window_obj = true;
 											} else {
 												let palette_offset = sprite.get_palette_number() as usize * 16;
 												let palette_index = (palette_entry >> ((tile_pixel & 1) * 4)) & 0xf;
 												let color_address = SPRITE_PALETTE_START_INDEX + palette_offset + palette_index;
 
-												sprite_color = Some(self.palette_ram[color_address]);
-												obj_priority = sprite.get_priority();
+												sprite_state.sprite_color = Some(self.palette_ram[color_address]);
+												sprite_state.priority = sprite.get_priority();
+												sprite_state.is_translucent = sprite.get_sprite_mode() == ESpriteMode::SemiTransparent;
 											}
 										}
 									}
@@ -575,22 +633,23 @@ impl PPU {
 										0x1 => (512, 256),
 										0x2 => (256, 512),
 										0x3 => (512, 512),
-										_ => {
-											panic!("IMPOSSIBLE!")
-										}
+										_ => panic!("IMPOSSIBLE!"),
 									};
 
-									let bg_x = self.get_bg_hofs(bg_index) as i32;
-									let bg_y = self.get_bg_vofs(bg_index) as i32;
+									let bg_x = self.get_bg_hofs(bg_index);
+									let bg_y = self.get_bg_vofs(bg_index);
 
-									// NOTE: These values wrap around
-									let pixel_x = (screen_x - bg_x) % width;
-									let pixel_y = (screen_y - bg_y) % height;
+									let pixel_x = (screen_x as u16).wrapping_sub(bg_x) % width;
+									let pixel_y = (screen_y as u16).wrapping_sub(bg_y) % height;
 
 									let tx = pixel_x as usize / 8;
 									let ty = pixel_y as usize / 8;
-									let tile = tx % 32 + ((ty % 32) * 32) + ((tx / 32 + ty / 32 * 2) * 0x400);
-									let bg_map = BackgroundMap(self.read_16(VRAM_ADDR + (bg_cnt.get_map_data_address() + tile * 2) as u32));
+
+									let pitch = width as usize / 256;
+									let screenblock_index = (ty / 32) * pitch + (tx / 32);
+									debug_assert!(screenblock_index < 4);
+									let screenentry_index = screenblock_index * SCREENBLOCK_ENTRIES + (ty % 32) * 32 + (tx % 32);
+									let bg_map = BackgroundMap(self.read_16(VRAM_ADDR + (bg_cnt.get_map_data_address() + screenentry_index * 2) as u32));
 									let tile_number = bg_map.get_tile_number();
 									let h_flip = bg_map.get_h_flip();
 									let v_flip = bg_map.get_v_flip();
@@ -643,7 +702,7 @@ impl PPU {
 								&& screen_y < win1.get_y2() as i32
 							{
 								active_elements.0 = self.win_in.get_win_enabled_elements(1);
-							} else if self.disp_cnt.get_sprite_window_display() && is_in_window_obj {
+							} else if self.disp_cnt.get_sprite_window_display() && sprite_state.is_in_window_obj {
 								active_elements.0 = self.win_out.get_win_enabled_elements(1);
 							} else {
 								active_elements.0 = self.win_out.get_win_enabled_elements(0);
@@ -653,69 +712,60 @@ impl PPU {
 						// Select a final color based on priority order (Sprites > BG0 > BG1 > BG2 > BG3 > Backdrop)
 						// Where... 0 = OBJ, 1-4 = BG0-3, 5 = color0 (backdrop). These are ordered by priority first
 						// Set our targets to their defaults, which is color0 (backdrop)
-						let mut target_a = 5;
-						let mut target_b = 5;
+						let mut target_a = EBlendElement::Backdrop;
+						let mut target_b = EBlendElement::Backdrop;
 						// search priorities lowest to highest (0=highest) 3, 2, 1, 0
 						for priority in (0..4).rev() {
-							// search layers lowest to highest (0=highest) 4, 3, 2, 1, 0
+							// search OBJ/BG layers lowest to highest (0=highest) 4, 3, 2, 1, 0
 							for bg_layer in (0..4).rev() {
-								if bg_colors[bg_layer as usize].is_some() && self.bg_controls[bg_layer as usize].get_bg_priority() == priority {
+								if bg_colors[bg_layer as usize].is_some()
+									&& active_elements.get_bg_enabled(bg_layer as usize)
+									&& self.bg_controls[bg_layer as usize].get_bg_priority() == priority
+								{
 									target_b = target_a;
-									target_a = bg_layer + 1;
+									target_a = EBlendElement::from_i32(bg_layer + 1).unwrap();
 								}
 							}
 
-							if sprite_color.is_some() && obj_priority == priority {
+							if sprite_state.sprite_color.is_some() && active_elements.get_obj_enabled() && sprite_state.priority == priority {
 								target_b = target_a;
-								target_a = 0;
+								target_a = EBlendElement::OBJ;
 							}
 						}
 
 						// Determine the two highest-priority pixels that are enabled by the current window or lack of window into target_A and target_B
 						let target_a_color = match target_a {
-							0 => sprite_color,
-							1 => bg_colors[0],
-							2 => bg_colors[1],
-							3 => bg_colors[2],
-							4 => bg_colors[3],
-							5 => Some(backdrop_color),
-							_ => panic!("IMPOSSIBLE!"),
+							EBlendElement::OBJ => sprite_state.sprite_color.unwrap(),
+							EBlendElement::BG0 => bg_colors[0].unwrap(),
+							EBlendElement::BG1 => bg_colors[1].unwrap(),
+							EBlendElement::BG2 => bg_colors[2].unwrap(),
+							EBlendElement::BG3 => bg_colors[3].unwrap(),
+							EBlendElement::Backdrop => backdrop_color,
 						};
 						let target_b_color = match target_b {
-							0 => sprite_color,
-							1 => bg_colors[0],
-							2 => bg_colors[1],
-							3 => bg_colors[2],
-							4 => bg_colors[3],
-							5 => Some(backdrop_color),
-							_ => panic!("IMPOSSIBLE!"),
+							EBlendElement::OBJ => sprite_state.sprite_color.unwrap(),
+							EBlendElement::BG0 => bg_colors[0].unwrap(),
+							EBlendElement::BG1 => bg_colors[1].unwrap(),
+							EBlendElement::BG2 => bg_colors[2].unwrap(),
+							EBlendElement::BG3 => bg_colors[3].unwrap(),
+							EBlendElement::Backdrop => backdrop_color,
 						};
-						let mut final_color = target_a_color.unwrap_or(target_b_color.unwrap_or(backdrop_color));
+						let mut final_color = target_a_color;
 						// TODO: Check for translucent sprites
-						if let Some(a_col) = target_a_color {
-							if let Some(b_col) = target_b_color {
-								if a_col.get_value() == b_col.get_value() {
-									if active_elements.get_blend_enabled() || self.bld_cnt.get_blend_mode() != EBlendMode::None {
-										if self.bld_cnt.get_blend_mode() == EBlendMode::AlphaBlending {
-											let eva = self.bld_alpha.get_alpha_a() as f32 / 16.0;
-											let evb = self.bld_alpha.get_alpha_b() as f32 / 16.0;
-											let r = (a_col.get_red() as f32 * eva + b_col.get_red() as f32 * evb).min(255.0) as u16;
-											let g = (a_col.get_green() as f32 * eva + b_col.get_green() as f32 * evb).min(255.0) as u16;
-											let b = (a_col.get_blue() as f32 * eva + b_col.get_blue() as f32 * evb).min(255.0) as u16;
-											final_color = Color((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
-										} else if self.bld_cnt.get_blend_mode() == EBlendMode::Lighten {
-											let r = (a_col.get_red() as u16 + b_col.get_red() as u16).min(255);
-											let g = (a_col.get_green() as u16 + b_col.get_green() as u16).min(255);
-											let b = (a_col.get_blue() as u16 + b_col.get_blue() as u16).min(255);
-											final_color = Color((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
-										} else if self.bld_cnt.get_blend_mode() == EBlendMode::Darken {
-											let r = (a_col.get_red() as i16 - b_col.get_red() as i16).max(0) as u16;
-											let g = (a_col.get_green() as i16 - b_col.get_green() as i16).max(0) as u16;
-											let b = (a_col.get_blue() as i16 - b_col.get_blue() as i16).max(0) as u16;
-											final_color = Color((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
-										}
-									}
-								}
+						if active_elements.get_blend_enabled() || (target_a == EBlendElement::OBJ && sprite_state.is_translucent && self.bld_cnt.get_blend_target_enabled(target_b))
+						{
+							let evy = self.bld_y.min(16) as f32 / 16.0;
+							if ((target_a == EBlendElement::OBJ && sprite_state.is_translucent)
+								|| (self.bld_cnt.get_blend_mode() == EBlendMode::AlphaBlending && self.bld_cnt.get_blend_source_enabled(target_a)))
+								&& self.bld_cnt.get_blend_target_enabled(target_b)
+							{
+								let eva = self.bld_alpha.get_alpha_a() as f32 / 16.0;
+								let evb = self.bld_alpha.get_alpha_b() as f32 / 16.0;
+								final_color = (target_a_color * eva + target_b_color * evb).min(31);
+							} else if self.bld_cnt.get_blend_mode() == EBlendMode::Lighten && self.bld_cnt.get_blend_source_enabled(target_a) {
+								final_color = target_a_color + (Color::white() - target_a_color) * evy;
+							} else if self.bld_cnt.get_blend_mode() == EBlendMode::Darken && self.bld_cnt.get_blend_source_enabled(target_a) {
+								final_color = target_a_color - (target_a_color) * evy;
 							}
 						}
 
@@ -1154,9 +1204,19 @@ impl FixedPoint28Bit {
 	}
 }
 
+#[derive(Debug, Copy, Clone, FromPrimitive, ToPrimitive, PartialEq)]
+enum EBlendElement {
+	OBJ,
+	BG0,
+	BG1,
+	BG2,
+	BG3,
+	Backdrop,
+}
+
 bitfield! {
 	/// Control of Window(s) (R/W)
-	pub struct WindowControls(pub u8);
+	struct WindowControls(pub u8);
 	impl Debug;
 	pub get_bg0_enabled, _: 0;
 	pub get_bg1_enabled, _: 1;
@@ -1272,16 +1332,30 @@ bitfield! {
 }
 
 impl BlendControl {
-	pub fn get_blend_bg_source(&self, bg: usize) -> bool {
-		self.bit(bg)
-	}
-
 	pub fn get_blend_mode(&self) -> EBlendMode {
 		FromPrimitive::from_u8(self.raw_blend_blend_mode()).unwrap()
 	}
 
-	pub fn get_blend_bg_target(&self, bg: usize) -> bool {
-		self.bit(8 + bg)
+	pub fn get_blend_source_enabled(&self, element: EBlendElement) -> bool {
+		match element {
+			EBlendElement::OBJ => self.get_blend_obj_source(),
+			EBlendElement::BG0 => self.get_blend_bg0_source(),
+			EBlendElement::BG1 => self.get_blend_bg1_source(),
+			EBlendElement::BG2 => self.get_blend_bg2_source(),
+			EBlendElement::BG3 => self.get_blend_bg3_source(),
+			EBlendElement::Backdrop => self.get_blend_backdrop_source(),
+		}
+	}
+
+	pub fn get_blend_target_enabled(&self, element: EBlendElement) -> bool {
+		match element {
+			EBlendElement::OBJ => self.get_blend_obj_target(),
+			EBlendElement::BG0 => self.get_blend_bg0_target(),
+			EBlendElement::BG1 => self.get_blend_bg1_target(),
+			EBlendElement::BG2 => self.get_blend_bg2_target(),
+			EBlendElement::BG3 => self.get_blend_bg3_target(),
+			EBlendElement::Backdrop => self.get_blend_backdrop_target(),
+		}
 	}
 }
 

@@ -32,7 +32,7 @@ fn main() {
 	File::open("data/bios.gba").expect("Bios couldn't be opened!").read_to_end(&mut bios_data).unwrap();
 
 	let mut cartridge_data = Vec::<u8>::new();
-	if File::open("data/demos/sbb_aff.gba")
+	if File::open("data/demos/tte_demo.gba")
 		.expect("Cartridge couldn't be opened!")
 		.read_to_end(&mut cartridge_data)
 		.is_ok()
@@ -221,6 +221,21 @@ fn main() {
 						// NOTE: Render window!!!
 						ui.window("Render").resizable(true).position([800.0, 600.0], Condition::FirstUseEver).build(|| {
 							let frame_texture = bus.ppu.get_framebuffer();
+							// TODO: Gamma correction!!!
+							const LCD_GAMMA: f32 = 4.0;
+							const OUT_GAMMA: f32 = 2.2;
+							let frame_bytes = frame_texture
+								.iter()
+								.map(|c| {
+									let lc = f32::powf(*c as f32 / 31.0, LCD_GAMMA);
+									let color = f32::powf(lc, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+									(color * 256.0) as u8
+									// let green = f32::powf((30.0 / 255.0) * lb + (230.0 / 255.0) * lg + (10.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+									// let blue = f32::powf((220.0 / 255.0) * lb + (10.0 / 255.0) * lg + (50.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+								})
+								.collect::<Vec<u8>>()
+								.into_boxed_slice();
+
 							// let frame_bytes = frame_texture.iter().map(|channel| (*channel * 256.0) as u8).collect::<Vec<u8>>().into_boxed_slice();
 
 							unsafe {
@@ -261,7 +276,7 @@ fn main() {
 									0,
 									imgui_glow_renderer::glow::RGB,
 									imgui_glow_renderer::glow::UNSIGNED_BYTE,
-									Some(frame_texture),
+									Some(&frame_texture),
 								);
 							}
 
