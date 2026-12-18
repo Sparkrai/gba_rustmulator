@@ -12,7 +12,6 @@
     imgui = "0.12"
     imgui-glow-renderer = "0.13"
     imgui-winit-support = "0.13"
-    # glow = "0.18"
     glutin = "0.32"
     glutin-winit = "0.5"
     num-traits = "0.2"

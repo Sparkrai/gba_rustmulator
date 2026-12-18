@@ -263,6 +263,8 @@ pub struct PPU {
 	pub palette_ram: Box<[Color]>,
 	vram: Box<[u8]>,
 	oam: Box<[SpriteEntry]>,
+
+	framebuffer: Box<[u8]>,
 }
 
 impl PPU {
@@ -286,6 +288,7 @@ impl PPU {
 			palette_ram: vec![Color::zeroed(); PALETTE_RAM_SIZE / 2].into_boxed_slice(),
 			vram: vec![0; VRAM_SIZE].into_boxed_slice(),
 			oam: vec![SpriteEntry(0); OAM_SIZE / 8].into_boxed_slice(),
+			framebuffer: vec![0; SCREEN_TOTAL_PIXELS * 3].into_boxed_slice(),
 		}
 	}
 
@@ -361,9 +364,18 @@ impl PPU {
 		&self.oam
 	}
 
+	pub fn get_framebuffer(&self) -> &[u8] {
+		&self.framebuffer
+	}
+
 	/// Calculate PPU status based on provided cycle
 	/// Returns (h_blank_irq, v_blank_irq)
 	pub fn step(&mut self, current_cycle: u32) -> (bool, bool) {
+		// One dot is 4 CPU cycles
+		if current_cycle % 4 != 0 {
+			return (false, false);
+		}
+
 		let v_count = (current_cycle / 1232) as u8;
 		self.set_vcount(v_count);
 
@@ -373,23 +385,365 @@ impl PPU {
 			self.disp_stat.set_v_counter_flag(false);
 		}
 
+		let h_irq;
+		let v_irq;
 		if current_cycle % 280896 == 0 {
 			// V-Blank end
 			self.disp_stat.set_v_blank(false);
+
+			h_irq = false;
+			v_irq = false;
 		} else if current_cycle == 197120 {
 			// V-Blank
 			self.disp_stat.set_v_blank(true);
-			return (false, true);
+			h_irq = false;
+			v_irq = true;
 		} else if current_cycle % 1232 == 0 {
 			// H-Blank end
 			self.disp_stat.set_h_blank(false);
+
+			h_irq = false;
+			v_irq = false;
 		} else if current_cycle.wrapping_sub(960) % 1232 == 0 {
 			// H-Blank
 			self.disp_stat.set_h_blank(true);
-			return (true, false);
+
+			h_irq = true;
+			v_irq = false;
+		} else {
+			h_irq = false;
+			v_irq = false;
 		}
 
-		(false, false)
+		// Render the current pixel (if not in forced blank)
+		if !self.get_disp_cnt().get_forced_blank() && !self.disp_stat.get_h_blank() && !self.disp_stat.get_v_blank() {
+			let backdrop_color = self.palette_ram[0];
+
+			// One dot is 4 CPU cycles, and each scanline is 1232 cycles long (308 dots)
+			let screen_y = v_count as i32;
+			let screen_x = (current_cycle as i32 % 1232) / 4;
+
+			if let Some(video_mode) = self.disp_cnt.get_bg_mode() {
+				match video_mode {
+					EVideoMode::Mode0 | EVideoMode::Mode1 | EVideoMode::Mode2 => {
+						let mut bg_colors = [None, None, None, None];
+
+						// Render Sprites
+						let mut sprite_color = None;
+						let mut is_in_window_obj = false;
+						let mut obj_priority = 3;
+						if self.disp_cnt.get_screen_display_sprites() {
+							let is_1d_mapping = self.get_disp_cnt().get_sprite_1d_mapping();
+							// Reverse sprites for priority order (Sprite 0 = Front, Last Sprite = back)
+							let sprites = self.oam.iter().rev();
+							for sprite in sprites.filter(|s| s.get_is_affine() || !s.get_is_virtual_double_sized()) {
+								let (width, height) = sprite.get_size();
+								let sprite_center_x = (width / 2) as i32;
+								let sprite_center_y = (height / 2) as i32;
+
+								let half_width = if sprite.get_is_virtual_double_sized() { width as i32 } else { sprite_center_x };
+								let half_height = if sprite.get_is_virtual_double_sized() { height as i32 } else { sprite_center_y };
+
+								let sprite_screen_y = sprite.get_y_coord();
+								let sprite_screen_x = sprite.get_x_coord();
+								// NOTE: These values wrap around
+								if sprite_screen_y >= screen_y as i32
+									|| sprite_screen_y + (half_height * 2 as i32) < screen_y as i32
+									|| sprite_screen_x >= screen_x as i32
+									|| sprite_screen_x + (half_width * 2 as i32) < screen_x as i32
+								{
+									continue;
+								}
+
+								let tiles_per_row = if sprite.get_is_256_palette() { 16 } else { 32 };
+								let tile_length = if sprite.get_is_256_palette() { 64 } else { 32 };
+								let start_tile_address = (SPRITE_TILES_START_ADDRESS as u32) + sprite.get_tile_index() as u32 * 32;
+
+								let sprite_pixel_x;
+								let sprite_pixel_y;
+								if sprite.get_is_affine() {
+									let affine_matrix_starting_sprite = sprite.get_affine_matrix_index() * 4;
+									let pa = self.oam[affine_matrix_starting_sprite].get_affine_data().get_value();
+									let pb = self.oam[affine_matrix_starting_sprite + 1].get_affine_data().get_value();
+									let pc = self.oam[affine_matrix_starting_sprite + 2].get_affine_data().get_value();
+									let pd = self.oam[affine_matrix_starting_sprite + 3].get_affine_data().get_value();
+
+									let ix = screen_x as i32 - sprite_screen_x - half_width;
+									let iy = screen_y as i32 - sprite_screen_y - half_height;
+									let px = (pa * ix + pb * iy) >> 8;
+									let py = (pc * ix + pd * iy) >> 8;
+									sprite_pixel_x = sprite_center_x + if sprite.get_h_flip() { -px } else { px };
+									sprite_pixel_y = sprite_center_y + if sprite.get_v_flip() { -py } else { py };
+								} else {
+									sprite_pixel_x = screen_x as i32 - sprite_screen_x;
+									sprite_pixel_y = screen_y as i32 - sprite_screen_y;
+								}
+
+								if sprite_pixel_x >= 0 && sprite_pixel_x < width as i32 && sprite_pixel_y >= 0 && sprite_pixel_y < height as i32 {
+									let tx = sprite_pixel_x as u32 / 8;
+									let ty = sprite_pixel_y as u32 / 8;
+									let tile_address = if is_1d_mapping {
+										let tile = tx + ty * (width / 8);
+										start_tile_address + tile * tile_length
+									} else {
+										let tile = tx + ty * tiles_per_row;
+										start_tile_address + tile * tile_length
+									};
+
+									let tile_pixel = ((sprite_pixel_x % 8) + (sprite_pixel_y % 8) * 8) as usize;
+									if sprite.get_is_256_palette() {
+										let palette_entry = self.vram[tile_address as usize + tile_pixel] as usize;
+
+										if palette_entry != 0 {
+											if sprite.get_sprite_mode() == ESpriteMode::ObjWindow {
+												is_in_window_obj = true;
+											} else {
+												sprite_color = Some(self.palette_ram[SPRITE_PALETTE_START_INDEX + palette_entry]);
+												obj_priority = sprite.get_priority();
+											}
+										}
+									} else {
+										let palette_entry = self.vram[tile_address as usize + tile_pixel / 2] as usize;
+
+										if palette_entry != 0 {
+											if sprite.get_sprite_mode() == ESpriteMode::ObjWindow {
+												is_in_window_obj = true;
+											} else {
+												let palette_offset = sprite.get_palette_number() as usize * 16;
+												let palette_index = (palette_entry >> ((tile_pixel & 1) * 4)) & 0xf;
+												let color_address = SPRITE_PALETTE_START_INDEX + palette_offset + palette_index;
+
+												sprite_color = Some(self.palette_ram[color_address]);
+												obj_priority = sprite.get_priority();
+											}
+										}
+									}
+								}
+							}
+						}
+
+						let start_index = if video_mode == EVideoMode::Mode2 { 2 } else { 0 };
+						let end_index = if video_mode == EVideoMode::Mode1 { 3 } else { 4 };
+						for bg_index in start_index..end_index {
+							if self.disp_cnt.get_screen_display_bg(bg_index) {
+								let bg_cnt = self.get_bg_cnt(bg_index);
+								if bg_index >= 2 && video_mode == EVideoMode::Mode1 || video_mode == EVideoMode::Mode2 {
+									let (bg_tiles, bg_size) = match bg_cnt.get_size() {
+										0x0 => (16, 128),
+										0x1 => (32, 256),
+										0x2 => (64, 512),
+										0x3 => (128, 1024),
+										_ => {
+											panic!("IMPOSSIBLE!")
+										}
+									};
+
+									let bg_affine_matrix = self.get_bg_affine_matrix(bg_index - 2);
+
+									let pixel_x = (bg_affine_matrix.get_x().get_value()
+										+ bg_affine_matrix.get_pa().get_value() * screen_x
+										+ bg_affine_matrix.get_pb().get_value() * screen_y)
+										>> 8;
+									let pixel_y = (bg_affine_matrix.get_y().get_value()
+										+ bg_affine_matrix.get_pc().get_value() * screen_x
+										+ bg_affine_matrix.get_pd().get_value() * screen_y)
+										>> 8;
+
+									if !bg_cnt.get_overflow_wraparound() && (pixel_x < 0 || pixel_x >= bg_size || pixel_y < 0 || pixel_y >= bg_size) {
+										continue;
+									}
+
+									let pixel_x = pixel_x as u32 % bg_size as u32;
+									let pixel_y = pixel_y as u32 % bg_size as u32;
+
+									let tx = pixel_x / 8;
+									let ty = pixel_y / 8;
+									let tile = (tx + ty * bg_tiles) as usize;
+									let tile_number = self.vram[bg_cnt.get_map_data_address() + tile] as usize;
+
+									let tile_pixel = ((pixel_x % 8) + (pixel_y % 8) * 8) as usize;
+									let tile_address = bg_cnt.get_tile_data_address() + (tile_number * 64);
+									let palette_entry = self.vram[tile_address + tile_pixel] as usize;
+
+									if palette_entry != 0 {
+										let color = self.palette_ram[palette_entry];
+										bg_colors[bg_index] = Some(color);
+									}
+								} else {
+									let (width, height) = match bg_cnt.get_size() {
+										0x0 => (256, 256),
+										0x1 => (512, 256),
+										0x2 => (256, 512),
+										0x3 => (512, 512),
+										_ => {
+											panic!("IMPOSSIBLE!")
+										}
+									};
+
+									let bg_x = self.get_bg_hofs(bg_index) as i32;
+									let bg_y = self.get_bg_vofs(bg_index) as i32;
+
+									// NOTE: These values wrap around
+									let pixel_x = (screen_x - bg_x) % width;
+									let pixel_y = (screen_y - bg_y) % height;
+
+									let tx = pixel_x as usize / 8;
+									let ty = pixel_y as usize / 8;
+									let tile = tx % 32 + ((ty % 32) * 32) + ((tx / 32 + ty / 32 * 2) * 0x400);
+									let bg_map = BackgroundMap(self.read_16(VRAM_ADDR + (bg_cnt.get_map_data_address() + tile * 2) as u32));
+									let tile_number = bg_map.get_tile_number();
+									let h_flip = bg_map.get_h_flip();
+									let v_flip = bg_map.get_v_flip();
+									let pixel_x = if h_flip { width - pixel_x } else { pixel_x };
+									let pixel_y = if v_flip { width - pixel_y } else { pixel_y };
+
+									let tile_pixel = ((pixel_x % 8) + (pixel_y % 8) * 8) as usize;
+									if bg_cnt.get_is_256_palette() {
+										let tile_address = bg_cnt.get_tile_data_address() + (tile_number * 64);
+										let palette_entry = self.vram[tile_address + tile_pixel] as usize;
+
+										if palette_entry != 0 {
+											let color = self.palette_ram[palette_entry];
+											bg_colors[bg_index] = Some(color);
+										}
+									} else {
+										let tile_address = bg_cnt.get_tile_data_address() + (tile_number * 32);
+										let palette_entry = self.vram[tile_address + tile_pixel / 2] as usize;
+
+										if palette_entry != 0 {
+											let palette_offset = bg_map.get_palette_number() * 16;
+											let palette_index = (palette_entry >> ((tile_pixel & 1) * 4)) & 0xf;
+											let color_address = palette_offset + palette_index;
+											let color = self.palette_ram[color_address];
+
+											bg_colors[bg_index] = Some(color);
+										}
+									}
+								}
+							}
+						}
+
+						// Windows
+						let mut active_elements = WindowControls(0xFF);
+						if self.disp_cnt.get_window0_display() || self.disp_cnt.get_window1_display() || self.disp_cnt.get_sprite_window_display() {
+							let win0 = self.get_win_dimensions(0);
+							let win1 = self.get_win_dimensions(1);
+
+							if self.disp_cnt.get_window0_display()
+								&& screen_x >= win0.get_x1() as i32
+								&& screen_x < win0.get_x2() as i32
+								&& screen_y >= win0.get_y1() as i32
+								&& screen_y < win0.get_y2() as i32
+							{
+								active_elements.0 = self.win_in.get_win_enabled_elements(0);
+							} else if self.disp_cnt.get_window1_display()
+								&& screen_x >= win1.get_x1() as i32
+								&& screen_x < win1.get_x2() as i32
+								&& screen_y >= win1.get_y1() as i32
+								&& screen_y < win1.get_y2() as i32
+							{
+								active_elements.0 = self.win_in.get_win_enabled_elements(1);
+							} else if self.disp_cnt.get_sprite_window_display() && is_in_window_obj {
+								active_elements.0 = self.win_out.get_win_enabled_elements(1);
+							} else {
+								active_elements.0 = self.win_out.get_win_enabled_elements(0);
+							}
+						}
+
+						// Select a final color based on priority order (Sprites > BG0 > BG1 > BG2 > BG3 > Backdrop)
+						// Where... 0 = OBJ, 1-4 = BG0-3, 5 = color0 (backdrop). These are ordered by priority first
+						// Set our targets to their defaults, which is color0 (backdrop)
+						let mut target_a = 5;
+						let mut target_b = 5;
+						// search priorities lowest to highest (0=highest) 3, 2, 1, 0
+						for priority in (0..4).rev() {
+							// search layers lowest to highest (0=highest) 4, 3, 2, 1, 0
+							for bg_layer in (0..4).rev() {
+								if bg_colors[bg_layer as usize].is_some() && self.bg_controls[bg_layer as usize].get_bg_priority() == priority {
+									target_b = target_a;
+									target_a = bg_layer + 1;
+								}
+							}
+
+							if sprite_color.is_some() && obj_priority == priority {
+								target_b = target_a;
+								target_a = 0;
+							}
+						}
+
+						// Determine the two highest-priority pixels that are enabled by the current window or lack of window into target_A and target_B
+						let target_a_color = match target_a {
+							0 => sprite_color,
+							1 => bg_colors[0],
+							2 => bg_colors[1],
+							3 => bg_colors[2],
+							4 => bg_colors[3],
+							5 => Some(backdrop_color),
+							_ => panic!("IMPOSSIBLE!"),
+						};
+						let target_b_color = match target_b {
+							0 => sprite_color,
+							1 => bg_colors[0],
+							2 => bg_colors[1],
+							3 => bg_colors[2],
+							4 => bg_colors[3],
+							5 => Some(backdrop_color),
+							_ => panic!("IMPOSSIBLE!"),
+						};
+						let mut final_color = target_a_color.unwrap_or(target_b_color.unwrap_or(backdrop_color));
+						// TODO: Check for translucent sprites
+						if let Some(a_col) = target_a_color {
+							if let Some(b_col) = target_b_color {
+								if a_col.get_value() == b_col.get_value() {
+									if active_elements.get_blend_enabled() || self.bld_cnt.get_blend_mode() != EBlendMode::None {
+										if self.bld_cnt.get_blend_mode() == EBlendMode::AlphaBlending {
+											let eva = self.bld_alpha.get_alpha_a() as f32 / 16.0;
+											let evb = self.bld_alpha.get_alpha_b() as f32 / 16.0;
+											let r = (a_col.get_red() as f32 * eva + b_col.get_red() as f32 * evb).min(255.0) as u16;
+											let g = (a_col.get_green() as f32 * eva + b_col.get_green() as f32 * evb).min(255.0) as u16;
+											let b = (a_col.get_blue() as f32 * eva + b_col.get_blue() as f32 * evb).min(255.0) as u16;
+											final_color = Color((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
+										} else if self.bld_cnt.get_blend_mode() == EBlendMode::Lighten {
+											let r = (a_col.get_red() as u16 + b_col.get_red() as u16).min(255);
+											let g = (a_col.get_green() as u16 + b_col.get_green() as u16).min(255);
+											let b = (a_col.get_blue() as u16 + b_col.get_blue() as u16).min(255);
+											final_color = Color((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
+										} else if self.bld_cnt.get_blend_mode() == EBlendMode::Darken {
+											let r = (a_col.get_red() as i16 - b_col.get_red() as i16).max(0) as u16;
+											let g = (a_col.get_green() as i16 - b_col.get_green() as i16).max(0) as u16;
+											let b = (a_col.get_blue() as i16 - b_col.get_blue() as i16).max(0) as u16;
+											final_color = Color((r >> 3) | ((g >> 3) << 5) | ((b >> 3) << 10));
+										}
+									}
+								}
+							}
+						}
+
+						let pixel_index = (screen_x as usize + (screen_y as usize * SCREEN_WIDTH)) * 3;
+						self.framebuffer[pixel_index] = final_color.get_red();
+						self.framebuffer[pixel_index + 1] = final_color.get_green();
+						self.framebuffer[pixel_index + 2] = final_color.get_blue();
+					}
+					EVideoMode::Mode3 => {}
+					EVideoMode::Mode4 => {
+						let starting_address = if self.get_disp_cnt().get_display_frame_1() { 0xA000 } else { 0x0 };
+
+						let bitmap_index = screen_x as usize + (screen_y as usize * SCREEN_WIDTH);
+						let pixel_index = bitmap_index * 3;
+						let palette_entry = self.vram[starting_address + bitmap_index] as usize;
+
+						let color = self.palette_ram[palette_entry];
+
+						self.framebuffer[pixel_index] = color.get_red();
+						self.framebuffer[pixel_index + 1] = color.get_green();
+						self.framebuffer[pixel_index + 2] = color.get_blue();
+					}
+					EVideoMode::Mode5 => {}
+				}
+			}
+		}
+
+		(h_irq, v_irq)
 	}
 
 	pub fn render(&mut self) -> Vec<u8> {
@@ -680,7 +1034,6 @@ bitfield! {
 	pub struct DisplayStatus(u16);
 	impl Debug;
 	u8;
-	raw_bg_mode, _: 2, 0;
 	pub get_v_blank, set_v_blank: 0;
 	pub get_h_blank, set_h_blank: 1;
 	pub get_v_counter_flag, set_v_counter_flag: 2;
@@ -688,12 +1041,6 @@ bitfield! {
 	pub get_h_blank_irq, _: 4;
 	pub get_v_counter_irq, _: 5;
 	pub get_v_count_trigger, _: 15, 8;
-}
-
-impl DisplayStatus {
-	pub fn get_bg_mode(&self) -> Option<EVideoMode> {
-		FromPrimitive::from_u8(self.raw_bg_mode())
-	}
 }
 
 bitfield! {
@@ -808,6 +1155,24 @@ impl FixedPoint28Bit {
 }
 
 bitfield! {
+	/// Control of Window(s) (R/W)
+	pub struct WindowControls(pub u8);
+	impl Debug;
+	pub get_bg0_enabled, _: 0;
+	pub get_bg1_enabled, _: 1;
+	pub get_bg2_enabled, _: 2;
+	pub get_bg3_enabled, _: 3;
+	pub get_obj_enabled, _: 4;
+	pub get_blend_enabled, _: 5;
+}
+
+impl WindowControls {
+	pub fn get_bg_enabled(&self, bg: usize) -> bool {
+		self.bit(bg)
+	}
+}
+
+bitfield! {
 	/// Control of Inside of Window(s) (R/W)
 	pub struct WinIn(u16);
 	impl Debug;
@@ -837,6 +1202,10 @@ impl WinIn {
 	pub fn get_win_blend_enabled(&self, win: usize) -> bool {
 		self.bit(win * 8 + 5)
 	}
+
+	pub fn get_win_enabled_elements(&self, win: usize) -> u8 {
+		self.bit_range(5 + win * 8, win * 8)
+	}
 }
 
 bitfield! {
@@ -864,6 +1233,10 @@ impl WinOut {
 
 	pub fn get_obj_win_bg_enabled(&self, bg: usize) -> bool {
 		self.bit(8 + bg)
+	}
+
+	pub fn get_win_enabled_elements(&self, win: usize) -> u8 {
+		self.bit_range(5 + win * 8, win * 8)
 	}
 }
 

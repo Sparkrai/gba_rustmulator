@@ -15,7 +15,7 @@ use gba_rustmulator::{
 
 use gba_rustmulator::debugging::disassembling::disassemble_instruction;
 use gba_rustmulator::debugging::{build_cpu_debug_window, build_io_registers_window, build_memory_debug_window, build_sprites_debug_window, build_tiles_debug_window};
-use gba_rustmulator::ppu::{EVideoMode, SpriteEntry, OAM_SIZE, SPRITE_PALETTE_START_INDEX, SPRITE_TILES_START_ADDRESS, VRAM_SIZE};
+use gba_rustmulator::ppu::{EVideoMode, SPRITE_PALETTE_START_INDEX, SPRITE_TILES_START_ADDRESS, VRAM_SIZE};
 use gba_rustmulator::windowing::System;
 use imgui_glow_renderer::glow::HasContext;
 use imgui_winit_support::winit::event::{ElementState, Event, WindowEvent};
@@ -127,7 +127,7 @@ fn main() {
 									current_cycle = (current_cycle + 1) % CYCLES_PER_FRAME;
 									let (h_blank_irq, v_blank_irq) = bus.ppu.step(current_cycle);
 
-									// TODO: Check interrupts!!!
+									// Check interrupts
 									if bus.ppu.get_disp_stat().get_v_counter_flag()
 										&& bus.io_regs.get_ime()
 										&& bus.io_regs.get_ie().get_v_counter_match()
@@ -138,8 +138,8 @@ fn main() {
 										bus.io_regs.halted = false;
 									}
 
-									// H-Blank
 									if h_blank_irq && bus.io_regs.get_ime() && bus.io_regs.get_ie().get_h_blank() && bus.ppu.get_disp_stat().get_h_blank_irq() {
+										// H-Blank
 										bus.io_regs.get_mut_if().set_h_blank(true);
 										cpu.exception(EExceptionType::Irq);
 										bus.io_regs.halted = false;
@@ -220,7 +220,7 @@ fn main() {
 
 						// NOTE: Render window!!!
 						ui.window("Render").resizable(true).position([800.0, 600.0], Condition::FirstUseEver).build(|| {
-							let frame_texture = bus.ppu.render();
+							let frame_texture = bus.ppu.get_framebuffer();
 							// let frame_bytes = frame_texture.iter().map(|channel| (*channel * 256.0) as u8).collect::<Vec<u8>>().into_boxed_slice();
 
 							unsafe {
@@ -261,7 +261,7 @@ fn main() {
 									0,
 									imgui_glow_renderer::glow::RGB,
 									imgui_glow_renderer::glow::UNSIGNED_BYTE,
-									Some(&frame_texture),
+									Some(frame_texture),
 								);
 							}
 
