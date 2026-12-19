@@ -1,0 +1,17 @@
+// Project tasks configuration. See https://zed.dev/docs/tasks for documentation.
+
+[
+  {
+    "label": "Run (Distrobox)",
+    "command": "distrobox enter rustdev -- cargo run",
+    //"args": [],
+    "save": "all",
+    // Represents the tags for inline runnable indicators, or spawning multiple tasks at once.
+    "tags": ["cargo"]
+  },
+  {
+    "label": "Build (Distrobox)",
+    "command": "distrobox enter rustdev -- cargo build",
+    "tags": ["cargo"]
+  }
+]
