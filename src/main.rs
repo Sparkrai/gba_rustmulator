@@ -72,7 +72,7 @@ fn main() {
 		let target_frame_duration: Duration = Duration::from_secs_f32(1.0 / 60.0);
 
 		let mut flow = Vec::<u8>::with_capacity(10000);
-		let mut current_cycle = 0u32;
+		let mut current_cycle = 1u32;
 
 		// OpenGL context from glow
 		let gl = unsafe { imgui_glow_renderer::glow::Context::from_loader_function_cstr(|s| context.display().get_proc_address(s).cast()) };
@@ -123,9 +123,8 @@ fn main() {
 
 								cpu.step(&mut bus);
 							} else {
-								for _ in 0..=CYCLES_PER_FRAME {
-									current_cycle = (current_cycle + 1) % CYCLES_PER_FRAME;
-									let (h_blank_irq, v_blank_irq) = bus.ppu.step(current_cycle);
+								for i in current_cycle..CYCLES_PER_FRAME {
+									let (h_blank_irq, v_blank_irq) = bus.ppu.step(i);
 
 									// Check interrupts
 									if bus.ppu.get_disp_stat().get_v_counter_flag()
@@ -176,6 +175,8 @@ fn main() {
 										}
 									}
 								}
+
+								current_cycle = 0;
 							}
 						}
 
@@ -514,7 +515,6 @@ fn main() {
 						event: WindowEvent::CloseRequested,
 						..
 					} => {
-						ig_renderer.destroy(&gl);
 						window_target.exit();
 					}
 					Event::WindowEvent {

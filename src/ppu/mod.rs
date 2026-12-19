@@ -435,6 +435,7 @@ impl PPU {
 
 		let v_count = (current_cycle / 1232) as u8;
 		self.set_vcount(v_count);
+		debug_assert!(v_count < 228);
 
 		if v_count == self.disp_stat.get_v_count_trigger() {
 			self.disp_stat.set_v_counter_flag(true);
@@ -442,44 +443,51 @@ impl PPU {
 			self.disp_stat.set_v_counter_flag(false);
 		}
 
-		let h_irq;
 		let v_irq;
-		if current_cycle % 280896 == 0 {
-			// V-Blank end
+		if current_cycle == (280896 - 1232) {
+			// V-Blank ends at the beginning of the last line
+			debug_assert!(self.disp_stat.get_v_blank());
 			self.disp_stat.set_v_blank(false);
-
-			h_irq = false;
 			v_irq = false;
+			debug_assert_eq!(v_count, 227);
 		} else if current_cycle == 197120 {
 			// V-Blank
+			debug_assert!(!self.disp_stat.get_v_blank());
 			self.disp_stat.set_v_blank(true);
-			h_irq = false;
 			v_irq = true;
-		} else if current_cycle % 1232 == 0 {
-			// H-Blank end
-			self.disp_stat.set_h_blank(false);
-
-			h_irq = false;
-			v_irq = false;
-		} else if current_cycle.wrapping_sub(960) % 1232 == 0 {
-			// H-Blank
-			self.disp_stat.set_h_blank(true);
-
-			h_irq = true;
-			v_irq = false;
+			debug_assert_eq!(v_count, 160);
 		} else {
-			h_irq = false;
 			v_irq = false;
 		}
 
-		// Render the current pixel (if not in blanking)
-		if !self.get_disp_cnt().get_forced_blank() && !self.disp_stat.get_h_blank() && !self.disp_stat.get_v_blank() {
+		let h_irq;
+		let scanline_cycle = current_cycle % 1232;
+		if scanline_cycle == 0 {
+			// H-Blank end
+			debug_assert!(self.disp_stat.get_h_blank());
+			self.disp_stat.set_h_blank(false);
+			h_irq = false;
+		} else if scanline_cycle == 960 {
+			// H-Blank
+			debug_assert!(!self.disp_stat.get_h_blank());
+			self.disp_stat.set_h_blank(true);
+			h_irq = true;
+		} else {
+			h_irq = false;
+		}
+
+		debug_assert!(v_count < 160 || v_count == 227 || self.disp_stat.get_v_blank());
+		debug_assert!(scanline_cycle < 960 || self.disp_stat.get_h_blank());
+
+		// Render the current pixel (if not in blanking, last line doesn't draw but isn't V Blank!)
+		if !self.get_disp_cnt().get_forced_blank() && !self.disp_stat.get_h_blank() && !self.disp_stat.get_v_blank() && v_count != 227 {
 			let backdrop_color = self.palette_ram[0];
 
 			// One dot is 4 CPU cycles, and each scanline is 1232 cycles long (308 dots)
-			let screen_y = v_count as i32;
-			let screen_x = (current_cycle % 1232) as i32 / 4;
-			debug_assert!(screen_x >= 0 && screen_x < SCREEN_WIDTH as i32 && screen_y >= 0 && screen_y < SCREEN_HEIGHT as i32);
+			let screen_y = v_count as usize;
+			let screen_x = (current_cycle as usize % 1232) / 4;
+			debug_assert!(screen_x < SCREEN_WIDTH);
+			debug_assert!(screen_y < SCREEN_HEIGHT);
 
 			if let Some(video_mode) = self.disp_cnt.get_bg_mode() {
 				match video_mode {
@@ -599,12 +607,12 @@ impl PPU {
 									let bg_affine_matrix = self.get_bg_affine_matrix(bg_index - 2);
 
 									let pixel_x = (bg_affine_matrix.get_x().get_value()
-										+ bg_affine_matrix.get_pa().get_value() * screen_x
-										+ bg_affine_matrix.get_pb().get_value() * screen_y)
+										+ bg_affine_matrix.get_pa().get_value() * screen_x as i32
+										+ bg_affine_matrix.get_pb().get_value() * screen_y as i32)
 										>> 8;
 									let pixel_y = (bg_affine_matrix.get_y().get_value()
-										+ bg_affine_matrix.get_pc().get_value() * screen_x
-										+ bg_affine_matrix.get_pd().get_value() * screen_y)
+										+ bg_affine_matrix.get_pc().get_value() * screen_x as i32
+										+ bg_affine_matrix.get_pd().get_value() * screen_y as i32)
 										>> 8;
 
 									if !bg_cnt.get_overflow_wraparound() && (pixel_x < 0 || pixel_x >= bg_size || pixel_y < 0 || pixel_y >= bg_size) {
@@ -689,17 +697,17 @@ impl PPU {
 							let win1 = self.get_win_dimensions(1);
 
 							if self.disp_cnt.get_window0_display()
-								&& screen_x >= win0.get_x1() as i32
-								&& screen_x < win0.get_x2() as i32
-								&& screen_y >= win0.get_y1() as i32
-								&& screen_y < win0.get_y2() as i32
+								&& screen_x >= win0.get_x1() as usize
+								&& screen_x < win0.get_x2() as usize
+								&& screen_y >= win0.get_y1() as usize
+								&& screen_y < win0.get_y2() as usize
 							{
 								active_elements.0 = self.win_in.get_win_enabled_elements(0);
 							} else if self.disp_cnt.get_window1_display()
-								&& screen_x >= win1.get_x1() as i32
-								&& screen_x < win1.get_x2() as i32
-								&& screen_y >= win1.get_y1() as i32
-								&& screen_y < win1.get_y2() as i32
+								&& screen_x >= win1.get_x1() as usize
+								&& screen_x < win1.get_x2() as usize
+								&& screen_y >= win1.get_y1() as usize
+								&& screen_y < win1.get_y2() as usize
 							{
 								active_elements.0 = self.win_in.get_win_enabled_elements(1);
 							} else if self.disp_cnt.get_sprite_window_display() && sprite_state.is_in_window_obj {
@@ -1411,7 +1419,13 @@ impl MemoryInterface for PPU {
 				let shift32 = (addr as usize & 0x3) * 8;
 				match addr & !0x1 {
 					DISP_CNT_ADDRESS => self.disp_cnt.set_bit_range(shift16 + 7, shift16, value),
-					DISP_STAT_ADDRESS => self.disp_stat.set_bit_range(shift16 + 7, shift16, value),
+					DISP_STAT_ADDRESS => {
+						if shift16 == 0 {
+							self.disp_stat.set_bit_range(7, 3, value)
+						} else {
+							self.disp_stat.set_bit_range(15, 8, value)
+						}
+					}
 					VCOUNT_ADDRESS => {}
 					BG0_CNT_ADDRESS => self.bg_controls[0].set_bit_range(shift16 + 7, shift16, value),
 					BG1_CNT_ADDRESS => self.bg_controls[1].set_bit_range(shift16 + 7, shift16, value),
@@ -1492,7 +1506,7 @@ impl MemoryInterface for PPU {
 					match addr {
 						DISP_CNT_ADDRESS => self.disp_cnt.0,
 						DISP_STAT_ADDRESS => self.disp_stat.0,
-						VCOUNT_ADDRESS => self.v_count as u16, // 0 if addressing the upper bits
+						VCOUNT_ADDRESS => self.v_count as u16,
 						BG0_CNT_ADDRESS => self.bg_controls[0].0,
 						BG1_CNT_ADDRESS => self.bg_controls[1].0,
 						BG2_CNT_ADDRESS => self.bg_controls[2].0,
@@ -1525,7 +1539,10 @@ impl MemoryInterface for PPU {
 					let addr = address & 0x00ff_ffff;
 					match addr {
 						DISP_CNT_ADDRESS => self.disp_cnt.0 = value,
-						DISP_STAT_ADDRESS => self.disp_stat.0 = value,
+						DISP_STAT_ADDRESS => {
+							let bits: u16 = value.bit_range(15, 3);
+							self.disp_stat.set_bit_range(15, 3, bits)
+						}
 						VCOUNT_ADDRESS => {}
 						BG0_CNT_ADDRESS => self.bg_controls[0].0 = value,
 						BG1_CNT_ADDRESS => self.bg_controls[1].0 = value,
@@ -1620,7 +1637,10 @@ impl MemoryInterface for PPU {
 					let addr = address & 0x00ff_ffff;
 					match addr {
 						DISP_CNT_ADDRESS => self.disp_cnt.0 = value as u16,
-						DISP_STAT_ADDRESS => self.disp_stat.0 = value as u16,
+						DISP_STAT_ADDRESS => {
+							let bits: u16 = value.bit_range(15, 3);
+							self.disp_stat.set_bit_range(15, 3, bits)
+						}
 						BG0_CNT_ADDRESS => {
 							self.bg_controls[0].0 = value as u16;
 							self.bg_controls[1].0 = (value >> 16) as u16;
