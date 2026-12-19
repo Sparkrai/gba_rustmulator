@@ -4,7 +4,7 @@ use imgui::*;
 use crate::arm7tdmi::cpu::CPU;
 use crate::arm7tdmi::EOperatingMode;
 use crate::debugging::disassembling::{disassemble_arm, disassemble_thumb};
-use crate::ppu::{Color, PALETTE_RAM_SIZE};
+use crate::ppu::{Color, SpriteEntry, PALETTE_RAM_SIZE};
 use crate::system::{MemoryInterface, SystemBus, PALETTE_RAM_ADDR};
 
 pub mod disassembling;
@@ -144,15 +144,22 @@ pub fn build_tiles_debug_window(bus: &SystemBus, show_tiles_window: &mut bool, i
 		});
 }
 
-pub fn build_sprites_debug_window(show_sprites_window: &mut bool, texture_ids: &[TextureId], ui: &&mut Ui) {
+pub fn build_sprites_debug_window(show_sprites_window: &mut bool, texture_ids: &[TextureId], sprites: &[SpriteEntry], ui: &&mut Ui) {
 	ui.window("Sprites")
 		.size([600.0, 700.0], Condition::FirstUseEver)
 		.opened(show_sprites_window)
 		.position([1800.0, 75.0], Condition::FirstUseEver)
 		.build(|| {
-			ui.columns(8, "##", true);
-			for texture_id in texture_ids {
+			ui.columns(4, "##", true);
+			for (texture_id, sprite) in texture_ids.iter().zip(sprites) {
+				if sprite.get_x_coord() == 0 && sprite.get_y_coord() == 0 {
+					continue;
+				}
+
 				Image::new(*texture_id, [64.0, 64.0]).build(&ui);
+				ui.text(format!("X={}, Y={}", sprite.get_x_coord(), sprite.get_y_coord()));
+				ui.text(format!("Mode={:?}", sprite.get_sprite_mode()));
+				ui.text(format!("Size={:?}", sprite.get_size()));
 				ui.next_column();
 			}
 		});

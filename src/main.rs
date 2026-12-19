@@ -220,24 +220,20 @@ fn main() {
 						});
 
 						// NOTE: Render window!!!
-						ui.window("Render").resizable(true).position([800.0, 600.0], Condition::FirstUseEver).build(|| {
+						ui.window("Render").resizable(true).position([750.0, 600.0], Condition::FirstUseEver).build(|| {
 							let frame_texture = bus.ppu.get_framebuffer();
-							// TODO: Gamma correction!!!
+							// Gamma correction!!!
 							const LCD_GAMMA: f32 = 4.0;
 							const OUT_GAMMA: f32 = 2.2;
 							let frame_bytes = frame_texture
 								.iter()
 								.map(|c| {
-									let lc = f32::powf(*c as f32 / 31.0, LCD_GAMMA);
-									let color = f32::powf(lc, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-									(color * 256.0) as u8
-									// let green = f32::powf((30.0 / 255.0) * lb + (230.0 / 255.0) * lg + (10.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
-									// let blue = f32::powf((220.0 / 255.0) * lb + (10.0 / 255.0) * lg + (50.0 / 255.0) * lr, 1.0 / OUT_GAMMA) * (255.0 / 280.0);
+									let lc = f32::powf(*c as f32 / 255.0, LCD_GAMMA);
+									let color = f32::powf(lc, 1.0 / OUT_GAMMA);
+									(color * 255.0) as u8
 								})
 								.collect::<Vec<u8>>()
 								.into_boxed_slice();
-
-							// let frame_bytes = frame_texture.iter().map(|channel| (*channel * 256.0) as u8).collect::<Vec<u8>>().into_boxed_slice();
 
 							unsafe {
 								// bind texture, all upcoming GL_TEXTURE_2D operations now have effect on this texture object
@@ -277,11 +273,11 @@ fn main() {
 									0,
 									imgui_glow_renderer::glow::RGB,
 									imgui_glow_renderer::glow::UNSIGNED_BYTE,
-									Some(&frame_texture),
+									Some(&frame_bytes),
 								);
 							}
 
-							Image::new(render_gl_texture_id, [480.0, 320.0]).build(&ui);
+							Image::new(render_gl_texture_id, [480.0 * 1.5, 320.0 * 1.5]).build(&ui);
 						});
 
 						if show_cpu_debug_window {
@@ -493,7 +489,7 @@ fn main() {
 									texture_ids.push(sprite_texture_id);
 								}
 
-								build_sprites_debug_window(&mut show_sprites_window, &texture_ids, &&mut ui);
+								build_sprites_debug_window(&mut show_sprites_window, &texture_ids, bus.ppu.get_sprites(), &&mut ui);
 							}
 						}
 

@@ -171,9 +171,9 @@ impl Sub for Color {
 	type Output = Self;
 
 	fn sub(self, other: Self) -> Self {
-		let red = self.get_raw_red().wrapping_sub(other.get_raw_red());
-		let green = self.get_raw_green().wrapping_sub(other.get_raw_green());
-		let blue = self.get_raw_blue().wrapping_sub(other.get_raw_blue());
+		let red = self.get_raw_red().wrapping_sub(other.get_raw_red()).min(31);
+		let green = self.get_raw_green().wrapping_sub(other.get_raw_green()).min(31);
+		let blue = self.get_raw_blue().wrapping_sub(other.get_raw_blue()).min(31);
 
 		Self::new_raw(red, green, blue)
 	}
@@ -502,19 +502,16 @@ impl PPU {
 							let sprites = self.oam.iter().rev();
 							for sprite in sprites.filter(|s| s.get_is_affine() || !s.get_is_virtual_double_sized()) {
 								let (width, height) = sprite.get_size();
-								let sprite_center_x = (width / 2) as i32;
-								let sprite_center_y = (height / 2) as i32;
-
-								let half_width = if sprite.get_is_virtual_double_sized() { width as i32 } else { sprite_center_x };
-								let half_height = if sprite.get_is_virtual_double_sized() { height as i32 } else { sprite_center_y };
+								let half_width = if sprite.get_is_virtual_double_sized() { width } else { width / 2 };
+								let half_height = if sprite.get_is_virtual_double_sized() { height } else { height / 2 };
 
 								let sprite_screen_y = sprite.get_y_coord();
 								let sprite_screen_x = sprite.get_x_coord();
 								// NOTE: These values wrap around
-								if sprite_screen_y >= screen_y as i32
-									|| sprite_screen_y + (half_height * 2 as i32) < screen_y as i32
-									|| sprite_screen_x >= screen_x as i32
-									|| sprite_screen_x + (half_width * 2 as i32) < screen_x as i32
+								if (screen_y as i32) < sprite_screen_y
+									|| sprite_screen_y + (half_height as i32 * 2) < screen_y as i32
+									|| (screen_x as i32) < sprite_screen_x
+									|| sprite_screen_x + (half_width as i32 * 2) < screen_x as i32
 								{
 									continue;
 								}
@@ -532,12 +529,12 @@ impl PPU {
 									let pc = self.oam[affine_matrix_starting_sprite + 2].get_affine_data().get_value();
 									let pd = self.oam[affine_matrix_starting_sprite + 3].get_affine_data().get_value();
 
-									let ix = screen_x as i32 - sprite_screen_x - half_width;
-									let iy = screen_y as i32 - sprite_screen_y - half_height;
+									let ix = screen_x as i32 - sprite_screen_x - half_width as i32;
+									let iy = screen_y as i32 - sprite_screen_y - half_height as i32;
 									let px = (pa * ix + pb * iy) >> 8;
 									let py = (pc * ix + pd * iy) >> 8;
-									sprite_pixel_x = sprite_center_x + if sprite.get_h_flip() { -px } else { px };
-									sprite_pixel_y = sprite_center_y + if sprite.get_v_flip() { -py } else { py };
+									sprite_pixel_x = (width / 2) as i32 + if sprite.get_h_flip() { -px } else { px };
+									sprite_pixel_y = (height / 2) as i32 + if sprite.get_v_flip() { -py } else { py };
 								} else {
 									sprite_pixel_x = screen_x as i32 - sprite_screen_x;
 									sprite_pixel_y = screen_y as i32 - sprite_screen_y;
@@ -690,25 +687,21 @@ impl PPU {
 							}
 						}
 
+						fn is_inside_window(x: usize, y: usize, win: &WindowDimensions) -> bool {
+							let x2 = if win.get_x2() > 240 || win.get_x1() > win.get_x2() { 240 } else { win.get_x2() };
+							let y2 = if win.get_y2() > 160 || win.get_y1() > win.get_y2() { 160 } else { win.get_y2() };
+							x >= win.get_x1() as usize && x < x2 as usize && y >= win.get_y1() as usize && y < y2 as usize
+						}
+
 						// Windows
 						let mut active_elements = WindowControls(0xFF);
 						if self.disp_cnt.get_window0_display() || self.disp_cnt.get_window1_display() || self.disp_cnt.get_sprite_window_display() {
 							let win0 = self.get_win_dimensions(0);
 							let win1 = self.get_win_dimensions(1);
 
-							if self.disp_cnt.get_window0_display()
-								&& screen_x >= win0.get_x1() as usize
-								&& screen_x < win0.get_x2() as usize
-								&& screen_y >= win0.get_y1() as usize
-								&& screen_y < win0.get_y2() as usize
-							{
+							if self.disp_cnt.get_window0_display() && is_inside_window(screen_x, screen_y, win0) {
 								active_elements.0 = self.win_in.get_win_enabled_elements(0);
-							} else if self.disp_cnt.get_window1_display()
-								&& screen_x >= win1.get_x1() as usize
-								&& screen_x < win1.get_x2() as usize
-								&& screen_y >= win1.get_y1() as usize
-								&& screen_y < win1.get_y2() as usize
-							{
+							} else if self.disp_cnt.get_window1_display() && is_inside_window(screen_x, screen_y, win1) {
 								active_elements.0 = self.win_in.get_win_enabled_elements(1);
 							} else if self.disp_cnt.get_sprite_window_display() && sprite_state.is_in_window_obj {
 								active_elements.0 = self.win_out.get_win_enabled_elements(1);
@@ -726,12 +719,9 @@ impl PPU {
 						for priority in (0..4).rev() {
 							// search OBJ/BG layers lowest to highest (0=highest) 4, 3, 2, 1, 0
 							for bg_layer in (0..4).rev() {
-								if bg_colors[bg_layer as usize].is_some()
-									&& active_elements.get_bg_enabled(bg_layer as usize)
-									&& self.bg_controls[bg_layer as usize].get_bg_priority() == priority
-								{
+								if bg_colors[bg_layer].is_some() && active_elements.get_bg_enabled(bg_layer) && self.bg_controls[bg_layer].get_bg_priority() == priority {
 									target_b = target_a;
-									target_a = EBlendElement::from_i32(bg_layer + 1).unwrap();
+									target_a = EBlendElement::from_usize(bg_layer + 1).unwrap();
 								}
 							}
 
@@ -759,7 +749,6 @@ impl PPU {
 							EBlendElement::Backdrop => backdrop_color,
 						};
 						let mut final_color = target_a_color;
-						// TODO: Check for translucent sprites
 						if active_elements.get_blend_enabled() || (target_a == EBlendElement::OBJ && sprite_state.is_translucent && self.bld_cnt.get_blend_target_enabled(target_b))
 						{
 							let evy = self.bld_y.min(16) as f32 / 16.0;
@@ -767,8 +756,8 @@ impl PPU {
 								|| (self.bld_cnt.get_blend_mode() == EBlendMode::AlphaBlending && self.bld_cnt.get_blend_source_enabled(target_a)))
 								&& self.bld_cnt.get_blend_target_enabled(target_b)
 							{
-								let eva = self.bld_alpha.get_alpha_a() as f32 / 16.0;
-								let evb = self.bld_alpha.get_alpha_b() as f32 / 16.0;
+								let eva = self.bld_alpha.get_alpha_a().min(16) as f32 / 16.0;
+								let evb = self.bld_alpha.get_alpha_b().min(16) as f32 / 16.0;
 								final_color = (target_a_color * eva + target_b_color * evb).min(31);
 							} else if self.bld_cnt.get_blend_mode() == EBlendMode::Lighten && self.bld_cnt.get_blend_source_enabled(target_a) {
 								final_color = target_a_color + (Color::white() - target_a_color) * evy;
@@ -1213,8 +1202,8 @@ impl FixedPoint28Bit {
 }
 
 #[derive(Debug, Copy, Clone, FromPrimitive, ToPrimitive, PartialEq)]
-enum EBlendElement {
-	OBJ,
+pub enum EBlendElement {
+	OBJ = 0,
 	BG0,
 	BG1,
 	BG2,
