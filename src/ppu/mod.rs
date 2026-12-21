@@ -283,15 +283,6 @@ impl SpriteEntry {
 	}
 }
 
-fn compute_vram_address(address: u32) -> usize {
-	let clamped_address = address as usize & (VRAM_MIRRORED_SIZE - 1);
-	if (VRAM_SIZE..VRAM_MIRRORED_SIZE).contains(&clamped_address) {
-		clamped_address - (VRAM_MIRRORED_SIZE - VRAM_SIZE)
-	} else {
-		clamped_address
-	}
-}
-
 #[derive(Debug, Default)]
 struct SpriteRenderState {
 	sprite_color: Option<Color>,

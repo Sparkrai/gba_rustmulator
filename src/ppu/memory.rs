@@ -1,5 +1,14 @@
 use crate::ppu::*;
 
+fn compute_vram_address(address: u32) -> usize {
+	let clamped_address = address as usize & (VRAM_MIRRORED_SIZE - 1);
+	if clamped_address >= VRAM_SIZE && clamped_address < VRAM_MIRRORED_SIZE {
+		clamped_address - (VRAM_MIRRORED_SIZE - VRAM_SIZE)
+	} else {
+		clamped_address
+	}
+}
+
 impl MemoryInterface for PPU {
 	fn read_8(&self, address: u32) -> u8 {
 		match address & 0xff00_0000 {
@@ -100,18 +109,17 @@ impl MemoryInterface for PPU {
 			}
 			VRAM_ADDR => {
 				let clamped_address = compute_vram_address(address);
-				let end_bg_address;
-				if let Some(video_mode) = self.get_disp_cnt().get_bg_mode() {
-					end_bg_address = if video_mode == EVideoMode::Mode3 || video_mode == EVideoMode::Mode4 || video_mode == EVideoMode::Mode5 {
-						0x0600_FFFF
+				let end_bg_address = if let Some(video_mode) = self.get_disp_cnt().get_bg_mode() {
+					if video_mode == EVideoMode::Mode3 || video_mode == EVideoMode::Mode4 || video_mode == EVideoMode::Mode5 {
+						0x1_3FFF
 					} else {
-						0x0601_3FFF
-					};
+						0xFFFF
+					}
 				} else {
-					end_bg_address = 0x0600_FFFF;
-				}
+					0xFFFF
+				};
 
-				if clamped_address >= 0x0600_0000 && clamped_address < end_bg_address {
+				if clamped_address < end_bg_address {
 					unsafe {
 						*(self.vram.as_ptr().add(clamped_address & !0x1) as *mut u16) = (value as u16) * 0x101;
 					}

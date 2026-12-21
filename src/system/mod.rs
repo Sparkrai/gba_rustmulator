@@ -26,13 +26,6 @@ pub const CARTRIDGE_WS2_LO: u32 = 0x0C00_0000;
 pub const CARTRIDGE_WS2_HI: u32 = 0x0D00_0000;
 pub const CARTRIDGE_SRAM_LO: u32 = 0x0E00_0000;
 
-// pub type Gba32BitSlice = BitSlice<Lsb0, u32>;
-// pub type Gba16BitSlice = BitSlice<Lsb0, u16>;
-// pub type Gba8BitSlice = BitSlice<Lsb0, u8>;
-// pub type Gba32BitRegister = BitArray<Lsb0, [u32; 1]>;
-// pub type Gba16BitRegister = BitArray<Lsb0, [u16; 1]>;
-// pub type Gba8BitRegister = BitArray<Lsb0, [u8; 1]>;
-
 /// Provides read/write access to the system
 pub trait MemoryInterface {
 	fn read_8(&self, address: u32) -> u8;
@@ -168,7 +161,10 @@ impl MemoryInterface for SystemBus {
 						((address / 2) & 0xffff) as u16
 					}
 				}
-				CARTRIDGE_SRAM_LO => *(self.cartridge_sram.as_ptr().offset((address & 0xffff) as isize) as *mut u16) as u16,
+				CARTRIDGE_SRAM_LO => {
+					let value = self.read_8(address);
+					value as u16 * 0x0101
+				}
 				_ => 0x0, // TODO: Return proper invalid value
 			}
 		}
@@ -193,7 +189,9 @@ impl MemoryInterface for SystemBus {
 						*(self.cartridge_rom.as_ptr().add(addr) as *mut u16) = value
 					}
 				}
-				CARTRIDGE_SRAM_LO => *(self.cartridge_sram.as_ptr().offset((address & 0xffff) as isize) as *mut u16) = value,
+				CARTRIDGE_SRAM_LO => {
+					self.write_8(address & 0xffff, value.rotate_right((address & 1) * 8) as u8);
+				}
 				_ => {}
 			}
 		}
@@ -228,12 +226,16 @@ impl MemoryInterface for SystemBus {
 						(address / 2) & 0xffff
 					}
 				}
-				CARTRIDGE_SRAM_LO => *(self.cartridge_sram.as_ptr().offset((address & 0xffff) as isize) as *mut u32) as u32,
+				CARTRIDGE_SRAM_LO => {
+					let value = self.read_8(address);
+					value as u32 * 0x0101_0101
+				}
 				_ => 0x0, // TODO: Return proper invalid value
 			}
 		}
 	}
 
+	// NOTE: Writes are always aligned
 	fn write_32(&mut self, address: u32, value: u32) {
 		unsafe {
 			match address & 0xff00_0000 {
@@ -253,7 +255,9 @@ impl MemoryInterface for SystemBus {
 						*(self.cartridge_rom.as_ptr().add(addr) as *mut u32) = value
 					}
 				}
-				CARTRIDGE_SRAM_LO => *(self.cartridge_sram.as_ptr().offset((address & 0xffff) as isize) as *mut u32) = value,
+				CARTRIDGE_SRAM_LO => {
+					self.write_8(address & 0xffff, value.rotate_right((address & 3) * 8) as u8);
+				}
 				_ => {}
 			}
 		}
