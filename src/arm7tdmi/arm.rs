@@ -81,16 +81,10 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				bus.write_8(rn, rm as u8);
 				cpu.set_register_value(rd_index, temp as u32);
 			} else {
-				let temp;
-				if (rn & 0x0000_0003) == 0 {
-					temp = bus.read_32(rn);
-				} else {
-					// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
-					temp = bus.read_32(rn & !0x0000_0003).rotate_right((rn & 0x0000_0003) * 8);
-				}
+				let temp = load_32_from_memory(bus, rn);
 
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_32(rn & !0x0000_0003, rm);
+				bus.write_32(rn & !0x3, rm);
 				cpu.set_register_value(rd_index, temp);
 
 				if rd_index == PROGRAM_COUNTER_REGISTER {
@@ -397,7 +391,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 					cpu.get_register_value(rd_index)
 				};
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_32(address & !0x0000_0003, rd);
+				bus.write_32(address & !0x3, rd);
 			}
 
 			if !l {
@@ -471,17 +465,19 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				let data;
 				if h {
 					if s {
-						if (address & 0x0000_0001) == 0 {
+						if (address & 0x1) == 0 {
 							data = bus.read_16(address) as i16 as u32;
 						} else {
 							// NOTE: Read byte! (UNPREDICTABLE)
 							data = bus.read_8(address) as i8 as u32;
 						}
-					} else if (address & 0x0000_0001) == 0 {
-						data = bus.read_16(address) as u32;
 					} else {
-						// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
-						data = (bus.read_16(address & !0x1) as u32).rotate_right(8);
+						if (address & 0x1) == 0 {
+							data = bus.read_16(address) as u32;
+						} else {
+							// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
+							data = (bus.read_16(address & !0x1) as u32).rotate_right(8);
+						}
 					}
 				} else {
 					// S
@@ -500,6 +496,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				} else {
 					cpu.get_register_value(rd_index)
 				};
+
 				// NOTE: Forced alignment! (UNPREDICTABLE)
 				bus.write_16(address & !0x1, rd as u16);
 			}
@@ -558,7 +555,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				}
 
 				if l {
-					let value = load_32_from_memory(bus, address);
+					let value = bus.read_32(address);
 					cpu.set_register_value(PROGRAM_COUNTER_REGISTER, value & !0x3);
 
 					return CpuResult::FlushPipeline;
@@ -620,7 +617,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				if l {
 					for i in 0..15 {
 						if reg_list.bit(i) {
-							let value = load_32_from_memory(bus, address);
+							let value = bus.read_32(address & !0x3);
 							cpu.set_register_value(i as u8, value);
 							address = address.wrapping_add(4);
 						}
@@ -636,7 +633,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 							cpu.change_operating_mode(new_mode, old_mode);
 						}
 
-						let value = load_32_from_memory(bus, address) & !0x3;
+						let value = bus.read_32(address & !0x3) & !0x3;
 						cpu.set_register_value(PROGRAM_COUNTER_REGISTER, value);
 						address = address.wrapping_add(4);
 					}
@@ -654,7 +651,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 								cpu.get_register_value(i as u8)
 							};
 
-							bus.write_32(address, value);
+							bus.write_32(address & !0x3, value);
 							address = address.wrapping_add(4);
 
 							first = false;

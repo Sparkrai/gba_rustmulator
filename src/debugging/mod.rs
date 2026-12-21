@@ -98,9 +98,9 @@ pub fn build_memory_debug_window(
 
 							ui.next_column();
 							ui.text(if cpu.get_cpsr().get_t() {
-								disassemble_thumb(bus.read_16(address as u32))
+								disassemble_thumb(bus.read_16((address & !0x1) as u32))
 							} else {
-								disassemble_arm(bus.read_32(address as u32))
+								disassemble_arm(bus.read_32((address & !0x3) as u32))
 							});
 							ui.next_column();
 							ui.separator();

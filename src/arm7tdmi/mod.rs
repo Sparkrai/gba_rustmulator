@@ -69,7 +69,7 @@ pub fn cond_passed(cpu: &CPU, cond: u8) -> bool {
 
 pub fn load_32_from_memory(bus: &SystemBus, address: u32) -> u32 {
 	let data;
-	if (address & 0x0000_0003) == 0 {
+	if (address & 0x3) == 0 {
 		data = bus.read_32(address);
 	} else {
 		// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)

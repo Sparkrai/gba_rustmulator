@@ -229,7 +229,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 					shifter_carry_out = rd.bit(32 - rs as usize);
 				} else if rs == 32 {
 					alu_out = 0;
-					shifter_carry_out = (rd & 0x0000_0001) != 0;
+					shifter_carry_out = (rd & 0x1) != 0;
 				} else {
 					alu_out = 0;
 					shifter_carry_out = false;
@@ -276,7 +276,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 					alu_out = rd.signed_shr(rs);
 					shifter_carry_out = rd.bit((rs - 1) as usize);
 				} else {
-					shifter_carry_out = (rd & 0x0000_0001) != 0;
+					shifter_carry_out = (rd & 0x1) != 0;
 					if !shifter_carry_out {
 						alu_out = 0;
 					} else {
@@ -476,7 +476,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 		let rd_index = instruction.get_rs_index();
 		let operand = instruction.get_imm_8();
 
-		let address = (cpu.get_register_value(PROGRAM_COUNTER_REGISTER) & 0xffff_fffc) + (operand * 4) as u32;
+		let address = (cpu.get_register_value(PROGRAM_COUNTER_REGISTER) & !0x3) + (operand * 4) as u32;
 		cpu.set_register_value(rd_index, bus.read_32(address));
 	} else if (0xf200 & raw_instruction) == 0x5000 {
 		// LDR/STR with register offset
@@ -504,7 +504,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 				bus.write_8(address, rd as u8);
 			} else {
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_32(address & !0x0000_0003, rd);
+				bus.write_32(address & !0x3, rd);
 			}
 		}
 	} else if (0xf200 & raw_instruction) == 0x5200 {
@@ -529,7 +529,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			let data;
 			// LDSH
 			if s && l {
-				if (address & 0x0000_0001) == 0 {
+				if (address & 0x1) == 0 {
 					data = bus.read_16(address) as i16 as u32;
 				} else {
 					// NOTE: Read byte! (UNPREDICTABLE)
@@ -542,7 +542,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			}
 			// LDRH
 			else if l {
-				if (address & 0x0000_0001) == 0 {
+				if (address & 0x1) == 0 {
 					data = bus.read_16(address) as u32;
 				} else {
 					// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
@@ -580,7 +580,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 				bus.write_8(address, rd as u8);
 			} else {
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_32(address & !0x0000_0003, rd);
+				bus.write_32(address & !0x3, rd);
 			}
 		}
 	} else if (0xf000 & raw_instruction) == 0x8000 {
@@ -594,18 +594,18 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 		let address = rn.wrapping_add(offset * 2);
 		if l {
 			let data;
-			if (address & 0x0000_0001) == 0 {
+			if (address & 0x1) == 0 {
 				data = bus.read_16(address) as u32;
 			} else {
 				// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
-				data = (bus.read_16(address & !0x0000_0001) as u32).rotate_right(8);
+				data = (bus.read_16(address & !0x1) as u32).rotate_right(8);
 			}
 
 			cpu.set_register_value(rd_index, data);
 		} else {
 			let rd = cpu.get_register_value(rd_index);
 			// NOTE: Forced alignment! (UNPREDICTABLE)
-			bus.write_16(address & !0x0000_0001, rd as u16);
+			bus.write_16(address & !0x1, rd as u16);
 		}
 	} else if (0xf000 & raw_instruction) == 0x9000 {
 		// LDR/STR SP relative
@@ -622,7 +622,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 		} else {
 			let rd = cpu.get_register_value(rd_index);
 			// NOTE: Forced alignment! (UNPREDICTABLE)
-			bus.write_32(address & !0x0000_0003, rd);
+			bus.write_32(address & !0x3, rd);
 		}
 	} else if (0xf000 & raw_instruction) == 0xa000 {
 		// ADD Get relative offset
@@ -716,7 +716,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			cpu.set_register_value(rn_index, rn.wrapping_add(0x40));
 
 			if l {
-				let value = load_32_from_memory(bus, address);
+				let value = bus.read_32(address);
 				cpu.set_register_value(PROGRAM_COUNTER_REGISTER, value);
 
 				return CpuResult::FlushPipeline;
@@ -738,7 +738,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			if l {
 				for i in 0..8 {
 					if reg_list.bit(i) {
-						cpu.set_register_value(i as u8, bus.read_32(address));
+						cpu.set_register_value(i as u8, bus.read_32(address & !0x3));
 						address = address.wrapping_add(4);
 					}
 				}
@@ -750,7 +750,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 						// NOTE: UNPREDICTABLE BEHAVIOR
 						let value = if first && i == rn_index as usize { rn } else { cpu.get_register_value(i as u8) };
 
-						bus.write_32(address, value);
+						bus.write_32(address & !0x3, value);
 						address = address.wrapping_add(4);
 
 						first = false;
