@@ -704,7 +704,8 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 					// NOTE: When using R15 as operand (Rm or Rn), the returned value depends on the instruction: PC+12 if I=0,R=1 (shift by register), otherwise PC+8 (shift by immediate)
 					if rn_index == PROGRAM_COUNTER_REGISTER {
 						rn += 4;
-					} else if rm_index == PROGRAM_COUNTER_REGISTER {
+					}
+					if rm_index == PROGRAM_COUNTER_REGISTER {
 						rm += 4;
 					}
 
@@ -1069,11 +1070,13 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 						} else {
 							// NOTE: UNPREDICTABLE!
 						}
-					}
 
-					cpu.get_mut_cpsr().set_n(alu_out.bit(31));
-					cpu.get_mut_cpsr().set_z(alu_out == 0);
-					cpu.get_mut_cpsr().set_c(shifter_carry_out);
+						cpu.set_register_value(PROGRAM_COUNTER_REGISTER, cpu.get_current_pc() + 4);
+					} else {
+						cpu.get_mut_cpsr().set_n(alu_out.bit(31));
+						cpu.get_mut_cpsr().set_z(alu_out == 0);
+						cpu.get_mut_cpsr().set_c(shifter_carry_out);
+					}
 				}
 				// TEQ
 				0x9 => {
@@ -1090,11 +1093,13 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 						} else {
 							// NOTE: UNPREDICTABLE!
 						}
-					}
 
-					cpu.get_mut_cpsr().set_n(alu_out.bit(31));
-					cpu.get_mut_cpsr().set_z(alu_out == 0);
-					cpu.get_mut_cpsr().set_c(shifter_carry_out);
+						cpu.set_register_value(PROGRAM_COUNTER_REGISTER, cpu.get_current_pc() + 4);
+					} else {
+						cpu.get_mut_cpsr().set_n(alu_out.bit(31));
+						cpu.get_mut_cpsr().set_z(alu_out == 0);
+						cpu.get_mut_cpsr().set_c(shifter_carry_out);
+					}
 				}
 				// CMPs
 				0xa => {
@@ -1114,12 +1119,14 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 						} else {
 							// NOTE: UNPREDICTABLE!
 						}
-					}
 
-					cpu.get_mut_cpsr().set_n(alu_out.bit(31));
-					cpu.get_mut_cpsr().set_z(alu_out == 0);
-					cpu.get_mut_cpsr().set_c(!borrowed);
-					cpu.get_mut_cpsr().set_v(overflow);
+						cpu.set_register_value(PROGRAM_COUNTER_REGISTER, cpu.get_current_pc() + 4);
+					} else {
+						cpu.get_mut_cpsr().set_n(alu_out.bit(31));
+						cpu.get_mut_cpsr().set_z(alu_out == 0);
+						cpu.get_mut_cpsr().set_c(!borrowed);
+						cpu.get_mut_cpsr().set_v(overflow);
+					}
 				}
 				// CMN
 				0xb => {
@@ -1139,12 +1146,14 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 						} else {
 							// NOTE: UNPREDICTABLE!
 						}
-					}
 
-					cpu.get_mut_cpsr().set_n(alu_out.bit(31));
-					cpu.get_mut_cpsr().set_z(alu_out == 0);
-					cpu.get_mut_cpsr().set_c(borrowed);
-					cpu.get_mut_cpsr().set_v(overflow);
+						cpu.set_register_value(PROGRAM_COUNTER_REGISTER, cpu.get_current_pc() + 4);
+					} else {
+						cpu.get_mut_cpsr().set_n(alu_out.bit(31));
+						cpu.get_mut_cpsr().set_z(alu_out == 0);
+						cpu.get_mut_cpsr().set_c(borrowed);
+						cpu.get_mut_cpsr().set_v(overflow);
+					}
 				}
 				// ORR
 				0xc => {
