@@ -9,7 +9,7 @@ use imgui::*;
 
 use gba_rustmulator::system::*;
 use gba_rustmulator::{
-	arm7tdmi::{cpu::*, EExceptionType},
+	arm7tdmi::{EExceptionType, cpu::*},
 	windowing,
 };
 
@@ -32,7 +32,7 @@ fn main() {
 	File::open("data/bios.gba").expect("Bios couldn't be opened!").read_to_end(&mut bios_data).unwrap();
 
 	let mut cartridge_data = Vec::<u8>::new();
-	if File::open("tests/arm/arm.gba")
+	if File::open("tests/bios/bios.gba")
 		.expect("Cartridge couldn't be opened!")
 		.read_to_end(&mut cartridge_data)
 		.is_ok()

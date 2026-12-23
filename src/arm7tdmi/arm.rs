@@ -3,8 +3,8 @@ use std::u32;
 use bitfield::*;
 use num_traits::{FromPrimitive, PrimInt};
 
-use crate::arm7tdmi::cpu::{CpuResult, CPU, LINK_REGISTER_REGISTER, PROGRAM_COUNTER_REGISTER};
-use crate::arm7tdmi::{cond_passed, load_32_from_memory, sign_extend, EExceptionType, EOperatingMode, EShiftType};
+use crate::arm7tdmi::cpu::{CPU, CpuResult, LINK_REGISTER_REGISTER, PROGRAM_COUNTER_REGISTER};
+use crate::arm7tdmi::{EExceptionType, EOperatingMode, EShiftType, cond_passed, load_32_from_memory, sign_extend};
 use crate::system::{MemoryInterface, SystemBus};
 
 bitfield! {
@@ -81,10 +81,11 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				bus.write_8(rn, rm as u8);
 				cpu.set_register_value(rd_index, temp as u32);
 			} else {
-				let temp = load_32_from_memory(bus, rn);
+				// let temp = load_32_from_memory(bus, rn);
+				let temp = bus.read_32(rn);
 
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_32(rn & !0x3, rm);
+				bus.write_32(rn, rm);
 				cpu.set_register_value(rd_index, temp);
 
 				if rd_index == PROGRAM_COUNTER_REGISTER {
@@ -333,15 +334,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				offset = instruction.get_offset_12();
 			}
 
-			let address = if p {
-				if u {
-					rn.wrapping_add(offset)
-				} else {
-					rn.wrapping_sub(offset)
-				}
-			} else {
-				rn
-			};
+			let address = if p { if u { rn.wrapping_add(offset) } else { rn.wrapping_sub(offset) } } else { rn };
 
 			// Forced User Mode
 			let old_mode = cpu.get_operating_mode();
@@ -377,7 +370,8 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 					bus.write_8(address, rd as u8);
 				}
 			} else if l {
-				let data = load_32_from_memory(bus, address);
+				// let data = load_32_from_memory(bus, address);
+				let data = bus.read_32(address);
 
 				if rd_index == PROGRAM_COUNTER_REGISTER {
 					cpu.set_register_value(rd_index, data & !0x3);
@@ -391,7 +385,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 					cpu.get_register_value(rd_index)
 				};
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_32(address & !0x3, rd);
+				bus.write_32(address, rd);
 			}
 
 			if !l {
@@ -440,15 +434,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				offset = cpu.get_register_value(rm_index);
 			}
 
-			let address = if p {
-				if u {
-					rn.wrapping_add(offset)
-				} else {
-					rn.wrapping_sub(offset)
-				}
-			} else {
-				rn
-			};
+			let address = if p { if u { rn.wrapping_add(offset) } else { rn.wrapping_sub(offset) } } else { rn };
 
 			if l {
 				// Pre Indexed
@@ -472,12 +458,13 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 							data = bus.read_8(address) as i8 as u32;
 						}
 					} else {
-						if (address & 0x1) == 0 {
-							data = bus.read_16(address) as u32;
-						} else {
-							// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
-							data = (bus.read_16(address & !0x1) as u32).rotate_right(8);
-						}
+						data = bus.read_16(address) as u32;
+						// if (address & 0x1) == 0 {
+						// 	data = bus.read_16(address) as u32;
+						// } else {
+						// 	// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
+						// 	data = (bus.read_16(address & !0x1) as u32).rotate_right(8);
+						// }
 					}
 				} else {
 					// S
@@ -498,7 +485,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				};
 
 				// NOTE: Forced alignment! (UNPREDICTABLE)
-				bus.write_16(address & !0x1, rd as u16);
+				bus.write_16(address, rd as u16);
 			}
 
 			if !l {
@@ -590,11 +577,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 
 				let store_rn = reg_list.bit(rn_index as usize);
 				let user_bank_transfer = if s {
-					if l {
-						!reg_list.bit(PROGRAM_COUNTER_REGISTER as usize)
-					} else {
-						true
-					}
+					if l { !reg_list.bit(PROGRAM_COUNTER_REGISTER as usize) } else { true }
 				} else {
 					false
 				};
@@ -617,7 +600,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 				if l {
 					for i in 0..15 {
 						if reg_list.bit(i) {
-							let value = bus.read_32(address & !0x3);
+							let value = bus.read_32(address);
 							cpu.set_register_value(i as u8, value);
 							address = address.wrapping_add(4);
 						}
@@ -633,7 +616,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 							cpu.change_operating_mode(new_mode, old_mode);
 						}
 
-						let value = bus.read_32(address & !0x3) & !0x3;
+						let value = bus.read_32(address) & !0x3;
 						cpu.set_register_value(PROGRAM_COUNTER_REGISTER, value);
 						address = address.wrapping_add(4);
 					}
@@ -651,7 +634,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 								cpu.get_register_value(i as u8)
 							};
 
-							bus.write_32(address & !0x3, value);
+							bus.write_32(address, value);
 							address = address.wrapping_add(4);
 
 							first = false;

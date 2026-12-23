@@ -25,6 +25,7 @@ pub const CARTRIDGE_WS1_HI: u32 = 0x0B00_0000;
 pub const CARTRIDGE_WS2_LO: u32 = 0x0C00_0000;
 pub const CARTRIDGE_WS2_HI: u32 = 0x0D00_0000;
 pub const CARTRIDGE_SRAM_LO: u32 = 0x0E00_0000;
+pub const CARTRIDGE_SRAM_HI: u32 = 0x0F00_0000;
 
 /// Provides read/write access to the system
 pub trait MemoryInterface {
@@ -58,7 +59,7 @@ impl SystemBus {
 			io_regs: IORegisters::new(),
 			ppu: PPU::new(),
 			cartridge_rom: cartridge_data,
-			cartridge_sram: vec![0; CARTRIDGE_SRAM_SIZE].into_boxed_slice(),
+			cartridge_sram: vec![0xFF; CARTRIDGE_SRAM_SIZE].into_boxed_slice(),
 		}
 	}
 
@@ -73,6 +74,46 @@ impl SystemBus {
 			cartridge_sram: vec![0; CARTRIDGE_SRAM_SIZE].into_boxed_slice(),
 		}
 	}
+}
+
+fn rotate_half(data: u16, address: u32) -> u16 {
+	data.rotate_right((address & 0x1) * 8)
+}
+
+fn rotate_word(data: u32, address: u32) -> u32 {
+	data.rotate_right((address & 0x3) * 8)
+}
+
+fn read_half_rotate(memory: &[u8], address: u32) -> u16 {
+	rotate_half(unsafe { *(memory.as_ptr().add(address as usize & !0x1) as *const u16) }, address)
+}
+
+fn read_word_rotate(memory: &[u8], address: u32) -> u32 {
+	rotate_word(unsafe { *(memory.as_ptr().add(address as usize & !0x3) as *const u32) }, address)
+}
+
+fn write_half(memory: &mut [u8], address: u32, value: u16) {
+	let addr = address as usize & !0x1;
+	memory[addr..addr + 2].copy_from_slice(&value.to_le_bytes());
+}
+
+fn write_word(memory: &mut [u8], address: u32, value: u32) {
+	let addr = address as usize & !0x3;
+	memory[addr..addr + 4].copy_from_slice(&value.to_le_bytes());
+}
+
+#[test]
+fn test_read() {
+	let mut mem = vec![0u8; 10];
+	write_word(&mut mem, 2, 0x1234_5678u32);
+
+	assert_eq!(0x1234_5678u32, read_word_rotate(&mem, 0));
+	assert_eq!(0x1234_5678u32.rotate_right(8), read_word_rotate(&mem, 1));
+	assert_eq!(0x1234_5678u32.rotate_right(16), read_word_rotate(&mem, 2));
+	assert_eq!(0x1234_5678u32.rotate_right(24), read_word_rotate(&mem, 3));
+
+	assert_eq!(0x1234u16, read_half_rotate(&mem, 2));
+	assert_eq!(0x1234u16.rotate_right(8), read_half_rotate(&mem, 3));
 }
 
 impl MemoryInterface for SystemBus {
@@ -104,7 +145,7 @@ impl MemoryInterface for SystemBus {
 					((address / 2) & 0xffff) as u8
 				}
 			}
-			CARTRIDGE_SRAM_LO => self.cartridge_sram[(address & 0xffff) as usize],
+			CARTRIDGE_SRAM_LO | CARTRIDGE_SRAM_HI => self.cartridge_sram[(address & 0xffff) as usize],
 			_ => 0x0, // TODO: Return proper invalid value
 		}
 	}
@@ -127,139 +168,130 @@ impl MemoryInterface for SystemBus {
 					self.cartridge_rom[addr] = value
 				}
 			}
-			CARTRIDGE_SRAM_LO => self.cartridge_sram[(address & 0xffff) as usize] = value,
+			CARTRIDGE_SRAM_LO | CARTRIDGE_SRAM_HI => self.cartridge_sram[(address & 0xffff) as usize] = value,
 			_ => {}
 		}
 	}
 
 	fn read_16(&self, address: u32) -> u16 {
-		unsafe {
-			match address & 0xff00_0000 {
-				BIOS_ADDR => {
-					if address <= 0x3fff {
-						*(self.bios.as_ptr().offset(address as isize) as *mut u16) as u16
-					} else {
-						// TODO: Return proper invalid value
-						0x0
-					}
+		match address & 0xff00_0000 {
+			BIOS_ADDR => {
+				if address <= 0x3fff {
+					read_half_rotate(&self.bios, address)
+				} else {
+					// TODO: Return proper invalid value
+					0x0
 				}
-				EWRAM_ADDR => *(self.external_wram.as_ptr().offset((address & 0x3_ffff) as isize) as *mut u16) as u16,
-				IWRAM_ADDR => *(self.internal_wram.as_ptr().offset((address & 0x7fff) as isize) as *mut u16) as u16,
-				IO_ADDR => {
-					if address & 0x00ff_ffff <= PPU_REGISTERS_END {
-						self.ppu.read_16(address)
-					} else {
-						self.io_regs.read_16(address)
-					}
-				}
-				PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => self.ppu.read_16(address),
-				CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
-					let addr = address as usize & 0xff_ffff;
-					if self.cartridge_rom.len() > addr {
-						*(self.cartridge_rom.as_ptr().add(addr) as *mut u16) as u16
-					} else {
-						((address / 2) & 0xffff) as u16
-					}
-				}
-				CARTRIDGE_SRAM_LO => {
-					let value = self.read_8(address);
-					value as u16 * 0x0101
-				}
-				_ => 0x0, // TODO: Return proper invalid value
 			}
+			EWRAM_ADDR => read_half_rotate(&self.external_wram, address & 0x3_ffff),
+			IWRAM_ADDR => read_half_rotate(&self.internal_wram, address & 0x7fff),
+			IO_ADDR => {
+				if address & 0x00ff_ffff <= PPU_REGISTERS_END {
+					rotate_half(self.ppu.read_16(address & !0x1), address)
+				} else {
+					rotate_half(self.io_regs.read_16(address & !0x1), address)
+				}
+			}
+			PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => rotate_half(self.ppu.read_16(address & !0x1), address),
+			CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
+				let addr = address & 0xff_ffff;
+				if self.cartridge_rom.len() > addr as usize {
+					read_half_rotate(&self.cartridge_rom, addr)
+				} else {
+					((address / 2) & 0xffff) as u16
+				}
+			}
+			CARTRIDGE_SRAM_LO | CARTRIDGE_SRAM_HI => {
+				let value = self.read_8(address);
+				value as u16 * 0x0101
+			}
+			_ => 0x0, // TODO: Return proper invalid value
 		}
 	}
 
 	fn write_16(&mut self, address: u32, value: u16) {
-		unsafe {
-			match address & 0xff00_0000 {
-				EWRAM_ADDR => *(self.external_wram.as_ptr().offset((address & 0x3_ffff) as isize) as *mut u16) = value,
-				IWRAM_ADDR => *(self.internal_wram.as_ptr().offset((address & 0x7fff) as isize) as *mut u16) = value,
-				IO_ADDR => {
-					if address & 0x00ff_ffff <= PPU_REGISTERS_END {
-						self.ppu.write_16(address, value);
-					} else {
-						self.io_regs.write_16(address, value);
-					}
+		match address & 0xff00_0000 {
+			EWRAM_ADDR => write_half(&mut self.external_wram, address & 0x3_ffff, value),
+			IWRAM_ADDR => write_half(&mut self.internal_wram, address & 0x7fff, value),
+			IO_ADDR => {
+				if address & 0x00ff_ffff <= PPU_REGISTERS_END {
+					self.ppu.write_16(address & !0x1, value);
+				} else {
+					self.io_regs.write_16(address & !0x1, value);
 				}
-				PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => self.ppu.write_16(address, value),
-				CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
-					let addr = address as usize & 0xff_ffff;
-					if self.cartridge_rom.len() > addr {
-						*(self.cartridge_rom.as_ptr().add(addr) as *mut u16) = value
-					}
-				}
-				CARTRIDGE_SRAM_LO => {
-					self.write_8(address & 0xffff, value.rotate_right((address & 1) * 8) as u8);
-				}
-				_ => {}
 			}
+			PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => self.ppu.write_16(address & !0x1, value),
+			CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
+				let addr = address & 0xff_ffff;
+				if self.cartridge_rom.len() > addr as usize {
+					write_half(&mut self.cartridge_rom, addr, value)
+				}
+			}
+			CARTRIDGE_SRAM_LO | CARTRIDGE_SRAM_HI => {
+				self.cartridge_sram[(address & 0xffff) as usize] = value.rotate_right((address & 0x1) * 8) as u8;
+			}
+			_ => {}
 		}
 	}
 
 	fn read_32(&self, address: u32) -> u32 {
-		unsafe {
-			match address & 0xff00_0000 {
-				BIOS_ADDR => {
-					if address <= 0x3fff {
-						*(self.bios.as_ptr().offset(address as isize) as *mut u32) as u32
-					} else {
-						// TODO: Return proper invalid value
-						0x0
-					}
+		match address & 0xff00_0000 {
+			BIOS_ADDR => {
+				if address <= 0x3fff {
+					read_word_rotate(&self.bios, address)
+				} else {
+					// TODO: Return proper invalid value
+					0x0
 				}
-				EWRAM_ADDR => *(self.external_wram.as_ptr().offset((address & 0x3_ffff) as isize) as *mut u32) as u32,
-				IWRAM_ADDR => *(self.internal_wram.as_ptr().offset((address & 0x7fff) as isize) as *mut u32) as u32,
-				IO_ADDR => {
-					if address & 0x00ff_ffff <= PPU_REGISTERS_END {
-						self.ppu.read_32(address)
-					} else {
-						self.io_regs.read_32(address)
-					}
-				}
-				PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => self.ppu.read_32(address),
-				CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
-					let addr = address as usize & 0xff_ffff;
-					if self.cartridge_rom.len() > addr {
-						*(self.cartridge_rom.as_ptr().add(addr) as *mut u32) as u32
-					} else {
-						(address / 2) & 0xffff
-					}
-				}
-				CARTRIDGE_SRAM_LO => {
-					let value = self.read_8(address);
-					value as u32 * 0x0101_0101
-				}
-				_ => 0x0, // TODO: Return proper invalid value
 			}
+			EWRAM_ADDR => read_word_rotate(&self.external_wram, address & 0x3_ffff),
+			IWRAM_ADDR => read_word_rotate(&self.internal_wram, address & 0x7fff),
+			IO_ADDR => {
+				if address & 0x00ff_ffff <= PPU_REGISTERS_END {
+					rotate_word(self.ppu.read_32(address & !0x3), address)
+				} else {
+					rotate_word(self.io_regs.read_32(address & !0x3), address)
+				}
+			}
+			PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => rotate_word(self.ppu.read_32(address & !0x3), address),
+			CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
+				let addr = address & 0xff_ffff;
+				if self.cartridge_rom.len() > addr as usize {
+					read_word_rotate(&self.cartridge_rom, addr)
+				} else {
+					(address / 2) & 0xffff
+				}
+			}
+			CARTRIDGE_SRAM_LO | CARTRIDGE_SRAM_HI => {
+				let value = self.read_8(address);
+				value as u32 * 0x0101_0101
+			}
+			_ => 0x0, // TODO: Return proper invalid value
 		}
 	}
 
-	// NOTE: Writes are always aligned
 	fn write_32(&mut self, address: u32, value: u32) {
-		unsafe {
-			match address & 0xff00_0000 {
-				EWRAM_ADDR => *(self.external_wram.as_ptr().offset((address & 0x3_ffff) as isize) as *mut u32) = value,
-				IWRAM_ADDR => *(self.internal_wram.as_ptr().offset((address & 0x7fff) as isize) as *mut u32) = value,
-				IO_ADDR => {
-					if address & 0x00ff_ffff <= PPU_REGISTERS_END {
-						self.ppu.write_32(address, value);
-					} else {
-						self.io_regs.write_32(address, value);
-					}
+		match address & 0xff00_0000 {
+			EWRAM_ADDR => write_word(&mut self.external_wram, address & 0x3_ffff, value),
+			IWRAM_ADDR => write_word(&mut self.internal_wram, address & 0x7fff, value),
+			IO_ADDR => {
+				if address & 0x00ff_ffff <= PPU_REGISTERS_END {
+					self.ppu.write_32(address & !0x3, value);
+				} else {
+					self.io_regs.write_32(address & !0x3, value);
 				}
-				PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => self.ppu.write_32(address, value),
-				CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
-					let addr = address as usize & 0xff_ffff;
-					if self.cartridge_rom.len() > addr {
-						*(self.cartridge_rom.as_ptr().add(addr) as *mut u32) = value
-					}
-				}
-				CARTRIDGE_SRAM_LO => {
-					self.write_8(address & 0xffff, value.rotate_right((address & 3) * 8) as u8);
-				}
-				_ => {}
 			}
+			PALETTE_RAM_ADDR | VRAM_ADDR | OAM_ADDR => self.ppu.write_32(address & !0x3, value),
+			CARTRIDGE_WS0_LO | CARTRIDGE_WS0_HI | CARTRIDGE_WS1_LO | CARTRIDGE_WS1_HI | CARTRIDGE_WS2_LO | CARTRIDGE_WS2_HI => {
+				let addr = address & 0xff_ffff;
+				if self.cartridge_rom.len() > addr as usize {
+					write_word(&mut self.cartridge_rom, addr, value);
+				}
+			}
+			CARTRIDGE_SRAM_LO | CARTRIDGE_SRAM_HI => {
+				self.cartridge_sram[(address & 0xffff) as usize] = value.rotate_right((address & 0x3) * 8) as u8;
+			}
+			_ => {}
 		}
 	}
 }

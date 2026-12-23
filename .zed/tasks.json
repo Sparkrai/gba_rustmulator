@@ -7,7 +7,21 @@
     //"args": [],
     "save": "all",
     // Represents the tags for inline runnable indicators, or spawning multiple tasks at once.
-    "tags": ["cargo"]
+    "tags": ["cargo"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
+  },
+  {
+    "label": "Test (Distrobox)",
+    "command": "distrobox enter rustdev -- cargo test",
+    //"args": [],
+    "save": "all",
+    // Represents the tags for inline runnable indicators, or spawning multiple tasks at once.
+    "tags": ["cargo"],
+    "env": {
+      "RUST_BACKTRACE": "1"
+    }
   },
   {
     "label": "Build (Distrobox)",
