@@ -4,12 +4,14 @@ use bitfield::*;
 use num_traits::{FromPrimitive, PrimInt};
 
 use crate::arm7tdmi::cpu::{CPU, CpuResult, LINK_REGISTER_REGISTER, PROGRAM_COUNTER_REGISTER};
-use crate::arm7tdmi::{EExceptionType, EOperatingMode, EShiftType, cond_passed, load_32_from_memory, sign_extend};
+use crate::arm7tdmi::{EExceptionType, EOperatingMode, EShiftType, cond_passed, sign_extend};
+use crate::debugging::disassembling::disassemble_arm;
 use crate::system::{MemoryInterface, SystemBus};
 
 bitfield! {
 	/// Exposes common information about an encoded ARM instruction
-	pub struct ArmInstruction(u32);
+	#[derive(Clone, Copy)]
+	pub struct ArmInstruction(pub u32);
 	impl Debug;
 	u8;
 	pub get_cond, _: 31, 28;
@@ -48,8 +50,12 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 		if (0x0fff_fff0 & raw_instruction) == 0x012f_ff10 {
 			// BX
 			let rm = cpu.get_register_value(instruction.get_rm_index());
-			cpu.get_mut_cpsr().set_t((rm & 0x0000_0001) != 0);
-			cpu.set_register_value(PROGRAM_COUNTER_REGISTER, rm & !0x1);
+			let t = (0x1 & rm) != 0;
+			cpu.get_mut_cpsr().set_t(t);
+
+			// NOTE: Enforce alignment
+			let address = if t { rm & !0x1 } else { rm & !0x3 };
+			cpu.set_register_value(PROGRAM_COUNTER_REGISTER, address);
 			return CpuResult::FlushPipeline;
 		} else if (0x0e00_0000 & raw_instruction) == 0x0a00_0000 {
 			// Branch
@@ -459,12 +465,6 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 						}
 					} else {
 						data = bus.read_16(address) as u32;
-						// if (address & 0x1) == 0 {
-						// 	data = bus.read_16(address) as u32;
-						// } else {
-						// 	// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
-						// 	data = (bus.read_16(address & !0x1) as u32).rotate_right(8);
-						// }
 					}
 				} else {
 					// S
@@ -858,6 +858,7 @@ pub fn execute_arm(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u32) -> 
 					if s {
 						if rd_index == PROGRAM_COUNTER_REGISTER {
 							if cpu.get_operating_mode() != EOperatingMode::UserMode && cpu.get_operating_mode() != EOperatingMode::SystemMode {
+								println!("Current PC 0x{0000:x}, instruction {1}", cpu.get_current_pc(), disassemble_arm(instruction.0));
 								let old_mode = cpu.get_operating_mode();
 								let spsr = cpu.get_spsr(old_mode).0;
 								cpu.get_mut_cpsr().0 = spsr;

@@ -1,17 +1,17 @@
 use bitfield::Bit;
 use imgui::*;
 
-use crate::arm7tdmi::cpu::CPU;
 use crate::arm7tdmi::EOperatingMode;
+use crate::arm7tdmi::cpu::CPU;
 use crate::debugging::disassembling::{disassemble_arm, disassemble_thumb};
-use crate::ppu::{Color, SpriteEntry, PALETTE_RAM_SIZE};
-use crate::system::{MemoryInterface, SystemBus, PALETTE_RAM_ADDR};
+use crate::ppu::{Color, PALETTE_RAM_SIZE, SpriteEntry};
+use crate::system::{MemoryInterface, PALETTE_RAM_ADDR, SystemBus};
 
 pub mod disassembling;
 
 pub fn build_memory_debug_window(
 	cpu: &CPU,
-	bus: &SystemBus,
+	bus: &mut SystemBus,
 	show_memory_window: &mut bool,
 	address: &mut u32,
 	debug_mode: &mut bool,
@@ -239,7 +239,7 @@ pub fn build_cpu_debug_window(cpu: &CPU, ui: &&mut Ui, opened: &mut bool) {
 	});
 }
 
-pub fn build_io_registers_window(bus: &SystemBus, show_io_registers_window: &mut bool, selected_register: &mut usize, ui: &&mut Ui) {
+pub fn build_io_registers_window(bus: &mut SystemBus, show_io_registers_window: &mut bool, selected_register: &mut usize, ui: &&mut Ui) {
 	ui.window("I/O Registers")
 		.size([400.0, 150.0], Condition::FirstUseEver)
 		.opened(show_io_registers_window)

@@ -146,7 +146,7 @@ impl IORegisters {
 }
 
 impl MemoryInterface for IORegisters {
-	fn read_8(&self, address: u32) -> u8 {
+	fn read_8(&mut self, address: u32) -> u8 {
 		let addr = if address & 0xffff == 0x8000 { 0x800 } else { address & 0x00ff_ffff };
 		let shift = (addr as usize & 0x1) * 8;
 		match addr & !0x1 {
@@ -199,7 +199,7 @@ impl MemoryInterface for IORegisters {
 		}
 	}
 
-	fn read_16(&self, address: u32) -> u16 {
+	fn read_16(&mut self, address: u32) -> u16 {
 		let addr = if address & 0xffff == 0x8000 { 0x800 } else { address & 0x00ff_ffff };
 		match addr {
 			SOUNDBIAS_ADDRESS => self.sound_bias.0 as u16,
@@ -234,7 +234,7 @@ impl MemoryInterface for IORegisters {
 		}
 	}
 
-	fn read_32(&self, address: u32) -> u32 {
+	fn read_32(&mut self, address: u32) -> u32 {
 		let addr = if address & 0xffff == 0x8000 { 0x800 } else { address & 0x00ff_ffff };
 		match addr {
 			SOUNDBIAS_ADDRESS => self.sound_bias.0,

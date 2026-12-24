@@ -10,7 +10,7 @@ fn compute_vram_address(address: u32) -> usize {
 }
 
 impl MemoryInterface for PPU {
-	fn read_8(&self, address: u32) -> u8 {
+	fn read_8(&mut self, address: u32) -> u8 {
 		match address & 0xff00_0000 {
 			crate::system::IO_ADDR => {
 				let addr = address & 0x00ff_ffff;
@@ -130,7 +130,7 @@ impl MemoryInterface for PPU {
 		}
 	}
 
-	fn read_16(&self, address: u32) -> u16 {
+	fn read_16(&mut self, address: u32) -> u16 {
 		unsafe {
 			match address & 0xff00_0000 {
 				crate::system::IO_ADDR => {
@@ -232,7 +232,7 @@ impl MemoryInterface for PPU {
 		}
 	}
 
-	fn read_32(&self, address: u32) -> u32 {
+	fn read_32(&mut self, address: u32) -> u32 {
 		unsafe {
 			match address & 0xff00_0000 {
 				crate::system::IO_ADDR => {

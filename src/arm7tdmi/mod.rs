@@ -2,7 +2,6 @@ use num_derive::*;
 use num_traits::{AsPrimitive, PrimInt};
 
 use crate::arm7tdmi::cpu::CPU;
-use crate::system::{MemoryInterface, SystemBus};
 
 mod arm;
 pub mod cpu;
@@ -65,16 +64,4 @@ pub fn cond_passed(cpu: &CPU, cond: u8) -> bool {
 		0xd => cpu.get_cpsr().get_z() || cpu.get_cpsr().get_n() != cpu.get_cpsr().get_v(),  // Signed less or equal
 		_ => true,
 	}
-}
-
-pub fn load_32_from_memory(bus: &SystemBus, address: u32) -> u32 {
-	let data;
-	if (address & 0x3) == 0 {
-		data = bus.read_32(address);
-	} else {
-		// NOTE: Forced alignment and rotation of data! (UNPREDICTABLE)
-		data = bus.read_32(address & !0x3).rotate_right((address & 0x3) * 8);
-	}
-
-	data
 }

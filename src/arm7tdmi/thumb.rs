@@ -1,13 +1,14 @@
 use bitfield::*;
 use num_traits::{FromPrimitive, PrimInt};
 
-use crate::arm7tdmi::cpu::{CpuResult, CPU, LINK_REGISTER_REGISTER, PROGRAM_COUNTER_REGISTER, STACK_POINTER_REGISTER};
-use crate::arm7tdmi::{cond_passed, load_32_from_memory, sign_extend, EExceptionType, EShiftType};
+use crate::arm7tdmi::cpu::{CPU, CpuResult, LINK_REGISTER_REGISTER, PROGRAM_COUNTER_REGISTER, STACK_POINTER_REGISTER};
+use crate::arm7tdmi::{EExceptionType, EShiftType, cond_passed, sign_extend};
 use crate::system::{MemoryInterface, SystemBus};
 
 bitfield! {
 	/// Exposes common information about an encoded THUMB instruction
-	pub struct ThumbInstruction(u16);
+	#[derive(Clone, Copy)]
+	pub struct ThumbInstruction(pub u16);
 	impl Debug;
 	u8;
 	pub get_cond, _: 11, 8;
@@ -46,7 +47,7 @@ impl ThumbInstruction {
 	}
 }
 
-pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -> CpuResult {
+pub fn execute_thumb(cpu: &mut CPU, bus: &mut SystemBus, raw_instruction: u16) -> CpuResult {
 	let instruction = ThumbInstruction(raw_instruction);
 	// ADD / SUB register
 	if (0xf800 & raw_instruction) == 0x1800 {
@@ -495,7 +496,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			if b {
 				data = bus.read_8(address) as u32;
 			} else {
-				data = load_32_from_memory(bus, address);
+				data = bus.read_32(address);
 			}
 			cpu.set_register_value(rd_index, data);
 		} else {
@@ -570,7 +571,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			if b {
 				data = bus.read_8(address) as u32;
 			} else {
-				data = load_32_from_memory(bus, address);
+				data = bus.read_32(address);
 			}
 
 			cpu.set_register_value(rd_index, data);
@@ -616,7 +617,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 
 		let address = cpu.get_register_value(STACK_POINTER_REGISTER).wrapping_add(offset * 4);
 		if l {
-			let data = load_32_from_memory(bus, address);
+			let data = bus.read_32(address);
 
 			cpu.set_register_value(rd_index, data);
 		} else {
@@ -797,7 +798,7 @@ pub fn execute_thumb(raw_instruction: u16, cpu: &mut CPU, bus: &mut SystemBus) -
 			let lr = cpu.get_register_value(LINK_REGISTER_REGISTER);
 			cpu.set_register_value(PROGRAM_COUNTER_REGISTER, lr.wrapping_add(offset << 1) as u32);
 			// NOTE: Address of next instruction
-			cpu.set_register_value(LINK_REGISTER_REGISTER, ((pc - 2) | 0x1) as u32);
+			cpu.set_register_value(LINK_REGISTER_REGISTER, ((cpu.get_current_pc() + 2) | 0x1) as u32);
 			return CpuResult::FlushPipeline;
 		}
 	}

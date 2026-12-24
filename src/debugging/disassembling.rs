@@ -2,10 +2,10 @@ use bitfield::*;
 use num_traits::FromPrimitive;
 
 use crate::arm7tdmi::cpu::CPU;
-use crate::arm7tdmi::{sign_extend, EShiftType};
+use crate::arm7tdmi::{EShiftType, sign_extend};
 use crate::system::{MemoryInterface, SystemBus};
 
-pub fn disassemble_instruction(cpu: &CPU, bus: &SystemBus) -> String {
+pub fn disassemble_instruction(cpu: &CPU, bus: &mut SystemBus) -> String {
 	// NOTE: Read CPU state
 	let pc = cpu.get_current_pc();
 	if cpu.get_cpsr().get_t() {
@@ -67,7 +67,7 @@ pub fn disassemble_thumb(instruction: u16) -> String {
 		let op = if (0x0200 & instruction) != 0 { "SUB" } else { "ADD" };
 		let i = (0x0400 & instruction) != 0;
 		let rn = if i {
-			format!("#{}", (0x01c0 & instruction) >> 6)
+			format!("#0x{:x}", (0x01c0 & instruction) >> 6)
 		} else {
 			format!("R{}", (0x01c0 & instruction) >> 6)
 		};
@@ -82,7 +82,7 @@ pub fn disassemble_thumb(instruction: u16) -> String {
 			_ => panic!("ERROR!!!"),
 		}
 
-		format!("{} R{}, R{}, #{}", op, instruction & 0x0007, (instruction & 0x0038) >> 3, (instruction & 0x07c0) >> 6)
+		format!("{} R{}, R{}, #0x{:x}", op, instruction & 0x0007, (instruction & 0x0038) >> 3, (instruction & 0x07c0) >> 6)
 	} else if (0xe000 & instruction) == 0x2000 {
 		let op;
 		match (0x1800 & instruction) >> 11 {
@@ -93,7 +93,7 @@ pub fn disassemble_thumb(instruction: u16) -> String {
 			_ => panic!("ERROR!!!"),
 		}
 
-		format!("{} R{}, #{}", op, (instruction & 0x0700) >> 8, instruction & 0x00ff)
+		format!("{} R{}, #0x{:x}", op, (instruction & 0x0700) >> 8, instruction & 0x00ff)
 	} else if (0xfc00 & instruction) == 0x4000 {
 		let op;
 		match (0x03c0 & instruction) >> 6 {
@@ -136,7 +136,7 @@ pub fn disassemble_thumb(instruction: u16) -> String {
 
 		format!("{} {}R{}", op, rd, rm)
 	} else if (0xf800 & instruction) == 0x4800 {
-		format!("LDR R{}, [PC, #{}]", (instruction & 0x0700) >> 8, instruction & 0x00ff)
+		format!("LDR R{}, [PC, #0x{:x}]", (instruction & 0x0700) >> 8, instruction & 0x00ff)
 	} else if (0xf200 & instruction) == 0x5000 {
 		let op;
 		match (0x0c00 & instruction) >> 10 {
@@ -169,30 +169,22 @@ pub fn disassemble_thumb(instruction: u16) -> String {
 			_ => panic!("ERROR!!!"),
 		}
 
-		format!("{} R{}, [R{}, #{}]", op, instruction & 0x0007, (instruction & 0x0038) >> 3, (instruction & 0x07c0) >> 6)
+		format!("{} R{}, [R{}, #0x{:x}]", op, instruction & 0x0007, (instruction & 0x0038) >> 3, (instruction & 0x07c0) >> 6)
 	} else if (0xf000 & instruction) == 0x8000 {
 		let op = if (0x0800 & instruction) > 0 { "LDRH" } else { "STRH" };
-		format!("{} R{}, [R{}, #{}]", op, instruction & 0x0007, (instruction & 0x0038) >> 3, (instruction & 0x07c0) >> 6)
+		format!("{} R{}, [R{}, #0x{:x}]", op, instruction & 0x0007, (instruction & 0x0038) >> 3, (instruction & 0x07c0) >> 6)
 	} else if (0xf000 & instruction) == 0x9000 {
 		let op = if (0x0800 & instruction) > 0 { "LDR" } else { "STR" };
-		format!("{} R{}, SP, #{}", op, (instruction & 0x0700) >> 8, (instruction & 0x00ff) << 2)
+		format!("{} R{}, SP, #0x{:x}", op, (instruction & 0x0700) >> 8, (instruction & 0x00ff) << 2)
 	} else if (0xf000 & instruction) == 0xa000 {
 		let op = if (0x0800 & instruction) > 0 { "SP" } else { "PC" };
-		format!("ADD R{}, {}, #{}", (instruction & 0x0700) >> 8, op, instruction & 0x00ff)
+		format!("ADD R{}, {}, #0x{:x}", (instruction & 0x0700) >> 8, op, instruction & 0x00ff)
 	} else if (0xff00 & instruction) == 0xb000 {
 		let op = if (0x0080 & instruction) != 0 { "SUB" } else { "ADD" };
-		format!("{} SP, #{}", op, (instruction & 0x007f) << 2)
+		format!("{} SP, #0x{:x}", op, (instruction & 0x007f) << 2)
 	} else if (0xf600 & instruction) == 0xb400 {
 		let op = if (0x0800 & instruction) > 0 { "POP" } else { "PUSH" };
-		let r = if (0x0100 & instruction) > 0 {
-			if op == "PUSH" {
-				", LR"
-			} else {
-				", PC"
-			}
-		} else {
-			""
-		};
+		let r = if (0x0100 & instruction) > 0 { if op == "PUSH" { ", LR" } else { ", PC" } } else { "" };
 
 		let regs = get_register_list(instruction as u32, true);
 
@@ -230,13 +222,13 @@ pub fn disassemble_thumb(instruction: u16) -> String {
 		format!("{} Offset: {}", op, offset)
 	} else if (0xf800 & instruction) == 0xe000 {
 		let offset = sign_extend(instruction & 0x07ff, 11) << 1;
-		format!("B Offset: #{}", offset)
+		format!("B Offset: #0x{:x}", offset)
 	} else if (0xf800 & instruction) == 0xf000 {
 		let hi = sign_extend(instruction & 0x07ff, 11);
-		format!("BL Target: #{} + ", hi << 12)
+		format!("BL Target: #0x{:x} + ", hi << 12)
 	} else if (0xf800 & instruction) == 0xf800 {
 		let lo = sign_extend(instruction & 0x07ff, 11);
-		format!("#{}", lo << 1)
+		format!("#0x{:x}", lo << 1)
 	} else {
 		"Missing instruction!".to_string()
 	}
@@ -248,9 +240,9 @@ pub fn disassemble_arm(instruction: u32) -> String {
 		return format!("BX {} R{}", disassemble_cond(cond), instruction & 0x0000_000f);
 	} else if (0x0e00_0000 & instruction) == 0x0a00_0000 {
 		if 1 << 24 & instruction > 0 {
-			return format!("BL {} #{}", disassemble_cond(cond), instruction & 0x00ff_ffff);
+			return format!("BL {} #0x{:x}", disassemble_cond(cond), instruction & 0x00ff_ffff);
 		} else {
-			return format!("B {} #{}", disassemble_cond(cond), instruction & 0x00ff_ffff);
+			return format!("B {} #0x{:x}", disassemble_cond(cond), instruction & 0x00ff_ffff);
 		}
 	} else if (0x0e00_0010 & instruction) == 0x0600_0010 {
 		"Undefined instruction!".to_string()
@@ -357,7 +349,7 @@ pub fn disassemble_arm(instruction: u32) -> String {
 		}
 		let psr = if (instruction & 0x0040_0000) > 0 { "SPSR" } else { "CPSR" };
 		return if (instruction & 0x0200_0000) > 0 {
-			format!("MSR {} {}{}, #{}", disassemble_cond(cond), psr, fields, instruction & 0x0000_00ff)
+			format!("MSR {} {}{}, #0x{:x}", disassemble_cond(cond), psr, fields, instruction & 0x0000_00ff)
 		} else {
 			format!("MSR {} {}{}, R{}", disassemble_cond(cond), psr, fields, instruction & 0x0000_00ff)
 		};
@@ -382,12 +374,12 @@ pub fn disassemble_arm(instruction: u32) -> String {
 			} else {
 				format!("{:?}", shift_type)
 			};
-			address = format!("[R{}, R{}, {} #{}]", rn, rm, shift_type_text, shift);
+			address = format!("[R{}, R{}, {} #0x{:x}]", rn, rm, shift_type_text, shift);
 		} else if p {
 			let pre = if w { "!" } else { "" };
-			address = format!("[R{}, #{}{}]{}", rn, u, instruction & 0x0000_0fff, pre);
+			address = format!("[R{}, #0x{}{:x}]{}", rn, u, instruction & 0x0000_0fff, pre);
 		} else {
-			address = format!("[R{}], #{}{}", rn, u, instruction & 0x0000_0fff);
+			address = format!("[R{}], #0x{}{:x}", rn, u, instruction & 0x0000_0fff);
 		}
 
 		return format!("{}{}{} {} R{}, {}", l, b, t, disassemble_cond(cond), (instruction & 0x0000_f000) >> 12, address);
@@ -413,7 +405,7 @@ pub fn disassemble_arm(instruction: u32) -> String {
 		let offset;
 		if i {
 			let nn = ((instruction & 0x0000_0f00) >> 4) | (instruction & 0x0000_000f);
-			offset = format!("#{}", nn);
+			offset = format!("#0x{:x}", nn);
 		} else {
 			let rm = instruction & 0x0000_000f;
 			offset = format!("R{}", rm);
@@ -493,7 +485,7 @@ pub fn disassemble_arm(instruction: u32) -> String {
 		let shifter_operand;
 		if i {
 			let rot = (0x0000_0f00 & instruction) >> 8;
-			shifter_operand = format!("#{}", (0x0000_00ff & instruction).rotate_right(rot * 2));
+			shifter_operand = format!("#0x{:x}", (0x0000_00ff & instruction).rotate_right(rot * 2));
 		} else {
 			let rm = instruction & 0x0000_000f;
 			let r = (instruction & 0x0000_0010) > 0;
@@ -508,7 +500,7 @@ pub fn disassemble_arm(instruction: u32) -> String {
 				} else {
 					format!("{:?}", shift_type)
 				};
-				shifter_operand = format!("R{}, {} #{}", rm, shift_type_text, shift);
+				shifter_operand = format!("R{}, {} #0x{:x}", rm, shift_type_text, shift);
 			}
 		}
 

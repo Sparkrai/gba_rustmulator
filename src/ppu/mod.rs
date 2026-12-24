@@ -247,11 +247,7 @@ impl SpriteEntry {
 	pub fn get_y_coord(&self) -> i32 {
 		let y = self.raw_y_coord() as i32;
 		// NOTE: Check if it's wrapping!!!
-		if y >= (SCREEN_HEIGHT as i32) {
-			y - (1 << 8)
-		} else {
-			y
-		}
+		if y >= (SCREEN_HEIGHT as i32) { y - (1 << 8) } else { y }
 	}
 
 	pub fn get_sprite_mode(&self) -> ESpriteMode {
@@ -358,8 +354,8 @@ impl PPU {
 		self.v_count = value
 	}
 
-	fn get_bg_cnt(&self, index: usize) -> &BackgroundControl {
-		&self.bg_controls[index]
+	fn get_bg_cnt(&self, index: usize) -> BackgroundControl {
+		self.bg_controls[index]
 	}
 
 	// FIXME: Check if 8 or 9!!!
@@ -832,6 +828,7 @@ bitfield! {
 
 bitfield! {
 	// BG Control (R/W)
+	#[derive(Clone, Copy)]
 	pub struct BackgroundControl(u16);
 	impl Debug;
 	u8;

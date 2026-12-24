@@ -4,6 +4,7 @@ use crate::system::io::IORegisters;
 mod io;
 
 // Sizes
+pub const BIOS_SIZE: u32 = 0x4000;
 pub const EWRAM_SIZE: usize = 256 * 1024;
 pub const IWRAM_SIZE: usize = 32 * 1024;
 
@@ -29,11 +30,11 @@ pub const CARTRIDGE_SRAM_HI: u32 = 0x0F00_0000;
 
 /// Provides read/write access to the system
 pub trait MemoryInterface {
-	fn read_8(&self, address: u32) -> u8;
+	fn read_8(&mut self, address: u32) -> u8;
 	fn write_8(&mut self, address: u32, value: u8);
-	fn read_16(&self, address: u32) -> u16;
+	fn read_16(&mut self, address: u32) -> u16;
 	fn write_16(&mut self, address: u32, value: u16);
-	fn read_32(&self, address: u32) -> u32;
+	fn read_32(&mut self, address: u32) -> u32;
 	fn write_32(&mut self, address: u32, value: u32);
 }
 
@@ -48,6 +49,12 @@ pub struct SystemBus {
 	pub ppu: PPU,
 	cartridge_rom: Box<[u8]>,
 	cartridge_sram: Box<[u8]>,
+
+	current_cycle: u64,
+
+	// Wether the program counter is currently inside the BIOS region
+	pub is_in_bios: bool,
+	last_bios_read: u32,
 }
 
 impl SystemBus {
@@ -60,6 +67,9 @@ impl SystemBus {
 			ppu: PPU::new(),
 			cartridge_rom: cartridge_data,
 			cartridge_sram: vec![0xFF; CARTRIDGE_SRAM_SIZE].into_boxed_slice(),
+			current_cycle: 0,
+			is_in_bios: true,
+			last_bios_read: 0,
 		}
 	}
 
@@ -72,7 +82,18 @@ impl SystemBus {
 			ppu: PPU::new(),
 			cartridge_rom: Vec::<u8>::new().into_boxed_slice(),
 			cartridge_sram: vec![0; CARTRIDGE_SRAM_SIZE].into_boxed_slice(),
+			current_cycle: 0,
+			is_in_bios: true,
+			last_bios_read: 0,
 		}
+	}
+
+	pub fn step(&mut self) {
+		self.current_cycle += 1;
+	}
+
+	pub fn get_current_cycle(&self) -> u64 {
+		self.current_cycle
 	}
 }
 
@@ -117,14 +138,15 @@ fn test_read() {
 }
 
 impl MemoryInterface for SystemBus {
-	fn read_8(&self, address: u32) -> u8 {
+	fn read_8(&mut self, address: u32) -> u8 {
 		match address & 0xff00_0000 {
 			BIOS_ADDR => {
-				if address <= 0x3fff {
-					self.bios[address as usize]
+				if self.is_in_bios && address < BIOS_SIZE {
+					let data = self.bios[address as usize];
+					self.last_bios_read = data as u32;
+					data
 				} else {
-					// TODO: Return proper invalid value
-					0x0
+					self.last_bios_read as u8
 				}
 			}
 			EWRAM_ADDR => self.external_wram[(address & 0x3_ffff) as usize],
@@ -173,14 +195,15 @@ impl MemoryInterface for SystemBus {
 		}
 	}
 
-	fn read_16(&self, address: u32) -> u16 {
+	fn read_16(&mut self, address: u32) -> u16 {
 		match address & 0xff00_0000 {
 			BIOS_ADDR => {
-				if address <= 0x3fff {
-					read_half_rotate(&self.bios, address)
+				if self.is_in_bios && address < BIOS_SIZE {
+					let data = read_half_rotate(&self.bios, address);
+					self.last_bios_read = data as u32;
+					data
 				} else {
-					// TODO: Return proper invalid value
-					0x0
+					self.last_bios_read as u16
 				}
 			}
 			EWRAM_ADDR => read_half_rotate(&self.external_wram, address & 0x3_ffff),
@@ -234,14 +257,15 @@ impl MemoryInterface for SystemBus {
 		}
 	}
 
-	fn read_32(&self, address: u32) -> u32 {
+	fn read_32(&mut self, address: u32) -> u32 {
 		match address & 0xff00_0000 {
 			BIOS_ADDR => {
-				if address <= 0x3fff {
-					read_word_rotate(&self.bios, address)
+				if self.is_in_bios && address < BIOS_SIZE {
+					let data = read_word_rotate(&self.bios, address);
+					self.last_bios_read = data;
+					data
 				} else {
-					// TODO: Return proper invalid value
-					0x0
+					self.last_bios_read
 				}
 			}
 			EWRAM_ADDR => read_word_rotate(&self.external_wram, address & 0x3_ffff),

@@ -52,10 +52,10 @@ fn main() {
 
 		let mut debug_mode = false;
 		let mut execute_step = false;
-		let mut breakpoint_set = false;
-		let mut write_flow_to_file = false;
+		let mut breakpoint_set = true;
+		let mut write_flow_to_file = true;
 		let mut tiles_is_palette = false;
-		let mut breakpoint_address = 0x0u32;
+		let mut breakpoint_address = 0x64u32;
 		let mut current_inspected_address = 0;
 		let mut selected_io_register = 0;
 
@@ -151,7 +151,7 @@ fn main() {
 
 									if !bus.io_regs.halted {
 										if write_flow_to_file {
-											writeln!(&mut flow, "{:#X}: {}", cpu.get_current_pc(), disassemble_instruction(&cpu, &bus)).unwrap();
+											writeln!(&mut flow, "{:#X}: {}", cpu.get_current_pc(), disassemble_instruction(&cpu, &mut bus)).unwrap();
 										}
 
 										cpu.step(&mut bus);
@@ -162,11 +162,8 @@ fn main() {
 
 											// Write flow to file
 											if write_flow_to_file {
-												let mut flow_file = OpenOptions::new()
-													.append(true)
-													.create(true)
-													.open("C:\\Users\\gbAgostPa\\Downloads\\Tests\\BIOS_Flow.txt")
-													.unwrap();
+												std::fs::create_dir_all("temp").unwrap();
+												let mut flow_file = OpenOptions::new().write(true).create(true).open("temp/BIOS_Flow.txt").unwrap();
 												flow_file.write_all(&flow).unwrap();
 												flow.clear();
 											}
@@ -287,7 +284,7 @@ fn main() {
 						if show_memory_debug_window {
 							build_memory_debug_window(
 								&cpu,
-								&bus,
+								&mut bus,
 								&mut show_memory_debug_window,
 								&mut current_inspected_address,
 								&mut debug_mode,
@@ -300,7 +297,7 @@ fn main() {
 						}
 
 						if show_io_registers_window {
-							build_io_registers_window(&bus, &mut show_io_registers_window, &mut selected_io_register, &&mut ui);
+							build_io_registers_window(&mut bus, &mut show_io_registers_window, &mut selected_io_register, &&mut ui);
 						}
 
 						if show_tiles_window {
@@ -387,7 +384,8 @@ fn main() {
 
 								let is_1d_mapping = bus.ppu.get_disp_cnt().get_sprite_1d_mapping();
 								let mut texture_ids = Vec::<TextureId>::with_capacity(128);
-								for (i, sprite) in bus.ppu.get_sprites().iter().enumerate() {
+								let sprites = bus.ppu.get_sprites().to_vec();
+								for (i, sprite) in sprites.iter().enumerate() {
 									let (width, height) = sprite.get_size();
 									let tiles_per_row = if sprite.get_is_256_palette() { 16 } else { 32 };
 									let tile_length = if sprite.get_is_256_palette() { 64 } else { 32 };

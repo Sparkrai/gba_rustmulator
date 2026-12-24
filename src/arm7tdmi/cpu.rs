@@ -1,8 +1,10 @@
 use num_traits::{FromPrimitive, ToPrimitive};
 
+use crate::arm7tdmi::arm::ArmInstruction;
 use crate::arm7tdmi::psr::PSR;
-use crate::arm7tdmi::{arm, thumb, EExceptionType, EOperatingMode};
-use crate::system::{MemoryInterface, SystemBus};
+use crate::arm7tdmi::thumb::ThumbInstruction;
+use crate::arm7tdmi::{EExceptionType, EOperatingMode, arm, thumb};
+use crate::system::{BIOS_SIZE, MemoryInterface, SystemBus};
 
 // Special registers
 pub const STACK_POINTER_REGISTER: u8 = 13;
@@ -11,8 +13,16 @@ pub const PROGRAM_COUNTER_REGISTER: u8 = 15;
 
 /// Result of a CPU instruction
 pub enum CpuResult {
+	Prefetch,
 	Continue,
 	FlushPipeline,
+}
+
+#[derive(Clone, Copy)]
+enum CpuInstruction {
+	None,
+	Arm(ArmInstruction),
+	Thumb(ThumbInstruction),
 }
 
 /// Owns the banked register values
@@ -52,6 +62,11 @@ pub struct CPU {
 
 	// Banked Registers
 	banks: BankedRegisters,
+
+	// Prefetching
+	executing_pc: u32,
+	prefetched_inst: u32,
+	decoded_inst: CpuInstruction,
 }
 
 impl CPU {
@@ -65,6 +80,9 @@ impl CPU {
 			spsr_irq: PSR::new(),
 			spsr_und: PSR::new(),
 			banks: BankedRegisters::new(),
+			executing_pc: 0,
+			prefetched_inst: 0,
+			decoded_inst: CpuInstruction::None,
 		}
 	}
 
@@ -73,24 +91,20 @@ impl CPU {
 	}
 
 	pub fn get_current_pc(&self) -> u32 {
-		self.registers[PROGRAM_COUNTER_REGISTER as usize]
+		self.executing_pc
 	}
 
 	/// The length in bytes of an instruction in the current CPU state.
 	/// ARM = 4 - THUMB = 2
 	pub fn get_instruction_length(&self) -> u32 {
-		if self.cpsr.get_t() {
-			2
-		} else {
-			4
-		}
+		if self.cpsr.get_t() { 2 } else { 4 }
 	}
 
 	pub fn get_register_value(&self, index: u8) -> u32 {
-		if index == PROGRAM_COUNTER_REGISTER {
-			let pc_offset = if self.cpsr.get_t() { 4 } else { 8 };
-			return self.registers[index as usize] + pc_offset;
-		}
+		// if index == PROGRAM_COUNTER_REGISTER {
+		// 	let pc_offset = if self.cpsr.get_t() { 4 } else { 8 };
+		// 	return self.registers[index as usize] + pc_offset;
+		// }
 
 		self.registers[index as usize]
 	}
@@ -248,18 +262,57 @@ impl CPU {
 	// TODO: Calculate cycles and update system
 	pub fn step(&mut self, bus: &mut SystemBus) {
 		// NOTE: Read CPU state
-		let pc = self.get_current_pc();
+		let pc = self.get_register_value(PROGRAM_COUNTER_REGISTER);
 		let result = if self.get_cpsr().get_t() {
-			let instruction = bus.read_16(pc);
-			thumb::execute_thumb(instruction, self, bus)
+			let current_instruction = self.decoded_inst;
+			// Decode an instruction
+			if self.prefetched_inst != 0 {
+				self.decoded_inst = CpuInstruction::Thumb(ThumbInstruction(self.prefetched_inst as u16));
+			}
+
+			// Prefetch an instruction
+			self.prefetched_inst = bus.read_16(pc) as u32;
+
+			// Execute the previously decoded instruction
+			if let CpuInstruction::Thumb(instruction) = current_instruction {
+				thumb::execute_thumb(self, bus, instruction.0)
+			} else {
+				CpuResult::Prefetch
+			}
 		} else {
-			let instruction = bus.read_32(pc);
-			arm::execute_arm(self, bus, instruction)
+			let current_instruction = self.decoded_inst;
+			// Decode an instruction
+			if self.prefetched_inst != 0 {
+				self.decoded_inst = CpuInstruction::Arm(ArmInstruction(self.prefetched_inst));
+			}
+
+			// Prefetch an instruction
+			self.prefetched_inst = bus.read_32(pc);
+
+			// Execute the previously decoded instruction
+			if let CpuInstruction::Arm(instruction) = current_instruction {
+				arm::execute_arm(self, bus, instruction.0)
+			} else {
+				CpuResult::Prefetch
+			}
 		};
 
 		match result {
-			CpuResult::Continue => self.set_register_value(PROGRAM_COUNTER_REGISTER, self.get_current_pc() + self.get_instruction_length()),
-			CpuResult::FlushPipeline => self.set_register_value(PROGRAM_COUNTER_REGISTER, self.get_current_pc() & !0x1),
+			CpuResult::Prefetch => self.set_register_value(PROGRAM_COUNTER_REGISTER, pc + self.get_instruction_length()),
+			CpuResult::Continue => {
+				self.set_register_value(PROGRAM_COUNTER_REGISTER, pc + self.get_instruction_length());
+				self.executing_pc += self.get_instruction_length();
+			}
+			CpuResult::FlushPipeline => {
+				let current_pc = self.get_register_value(PROGRAM_COUNTER_REGISTER);
+				self.set_register_value(PROGRAM_COUNTER_REGISTER, current_pc & !0x1);
+				self.executing_pc = current_pc & !0x1;
+				self.prefetched_inst = 0;
+				self.decoded_inst = CpuInstruction::None;
+			}
 		}
+
+		// Tell the bus if we are inside the BIOS region
+		bus.is_in_bios = self.get_current_pc() < BIOS_SIZE;
 	}
 }

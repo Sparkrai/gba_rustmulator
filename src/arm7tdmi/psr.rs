@@ -1,5 +1,5 @@
 use bitfield::*;
-use num_traits::{FromPrimitive, ToPrimitive};
+use num_traits::ToPrimitive;
 
 use crate::arm7tdmi::EOperatingMode;
 

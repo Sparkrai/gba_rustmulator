@@ -21,16 +21,11 @@
 
 [dev-dependencies]
     criterion = "0.8"
-    modular-bitfield = "0.13"
     bit_field = "0.10"
-
-# [[bench]]
-#     name = "bit_libraries"
-#     harness = false
 
 [[bench]]
     name = "bios"
     harness = false
 
 [profile.dev]
-	opt-level = 1
+	opt-level = 0
